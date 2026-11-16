@@ -8,15 +8,27 @@
 // the settings chain. CSS of the Director board (.imsb-*) comes from im_storyboard.js (import, not copy).
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { fcReviewToast, imWidget, settingsNodeOf } from "./im_common.js";
-import { imResolveSize, imToggleWidget } from "./im_settings.js";
+import { fcReviewToast, imWidget } from "./im_common.js";
+import { imToggleWidget } from "./im_settings.js";
 import "./im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-cnt, .imsb-pp)
-import { cleanTitle, variantColumns } from "./im_sb_variants.js";
+import { cleanTitle } from "./im_sb_variants.js";
+import { SB_GAP, SB_MARGIN, SB_PROMPT_W, SB_DRAFT_W, SB_TOOLBAR_H, sbGeom, sbSig, up10 } from "./im_sb_geom.js";
 
-// 10 px grid: positions and sizes on 10 px (the toolbar height 66 px is the Director's .imsb-tb class).
-const GAP = 10, MARGIN = 10, TOOLBAR_H = 66, CAST_H = 30, ROW_H = 130, TILE_H = 120;
-const PROMPT_W = 250, VAR_H = 100, VAR_FMT = 0.8, VAR_GAP = 6;
+// 10 px grid: positions and sizes on 10 px. The board geometry (tile iw x ih, row = ih + 10, film format
+// from the Settings node) is the Director/Cut height system (im_sb_geom.js).
+const CAST_H = 30;   // cast bar (name: look per figure + a rewrite button)
 const MIN_SCENES = 1, MAX_SCENES = 12;
+
+// Draft boxes A-D (text): the letter in its own 18 px head row, the text below, the picked one outlined black.
+const CSS = `
+.imw-d { position:absolute; background:#1b1b1b; border:1px solid #444; border-radius:3px; display:flex;
+  flex-direction:column; cursor:pointer; overflow:hidden; }
+.imw-d .hd { height:18px; line-height:18px; font:700 11px system-ui; color:#aaa; padding:0 5px; flex:none; }
+.imw-d .tx { flex:1; min-height:0; overflow:auto; font:12px system-ui; color:#ddd; padding:4px;
+  white-space:pre-wrap; word-break:break-word; }
+.imw-d.sel { border:3px solid #000; }
+`;
+document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
 
 // The 11 "Einstellung" values of the storyboard skill (storyboard_skill.SHOTS, line 65) - no GET route
 // exists for them and writer_nodes.py may not be modified, hence hardcoded here in dropdown order.
@@ -178,19 +190,9 @@ async function pickDraft(node, sid, i) {
 // Board geometry + render
 // ---------------------------------------------------------------------------
 
-// Film format for the tiles: the Settings aspect (imResolveSize), the task fallback 16:9 when there is
-// no Settings node or the aspect is "from images" (the image size is not known here).
-function writerFormat(node) {
-  const s = settingsNodeOf(node);
-  const aspect = s ? imWidget(s, "aspect")?.value : "";
-  if (!aspect || aspect === "from images") return { w: 16, h: 9 };
-  const [w, h] = imResolveSize(aspect, imWidget(s, "long_side")?.value || 960);
-  return { w, h };
-}
-
+// The board re-renders when the plan, the scene count or the film format (Settings) changes - no button needed.
 function signature(node) {
-  const s = settingsNodeOf(node), v = (n, k) => imWidget(n, k)?.value;
-  return [v(node, "plan"), v(node, "scenes"), v(s, "aspect"), v(s, "long_side")].join("|");
+  return [imWidget(node, "plan")?.value, imWidget(node, "scenes")?.value, sbSig(node)].join("|");
 }
 
 function setPhase(node, text) {
@@ -236,7 +238,7 @@ function castBar(node, plan, cast) {
   const bar = el("div", "imsb-tb");
   bar.style.height = `${CAST_H}px`;
   for (const c of cast) {
-    const label = el("span", null, `${c.name || c.id}: ${c.look || ""}`.trim() + (String(c.look || "").trim() ? "" : ""));
+    const label = el("span", null, `${c.name || c.id}: ${c.look || ""}`.trim());
     label.style.cssText = "flex:1;min-width:0;max-width:220px;font:600 11px system-ui;color:#ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
     label.title = `${c.name || c.id}: ${c.look || ""}`;
     const re = el("button", null, "↻");
@@ -248,11 +250,11 @@ function castBar(node, plan, cast) {
 }
 
 function sceneRow(node, plan, s, i) {
-  const st = node._imw, { B, castOff } = st.size;
-  const top = castOff + i * ROW_H;
-  // number tile: the Artist image of the picked variant, else gray
+  const st = node._imw, { iw, ih, row, castOff } = st.size;
+  const top = castOff + i * row;
+  // number tile: the Artist image of the picked variant, else gray (iw x ih, the film format)
   const t = el("div", "imsb-t");
-  t.style.cssText = `top:${top}px;width:${B}px;height:${TILE_H}px`;
+  t.style.cssText = `top:${top}px;width:${iw}px;height:${ih}px`;
   const url = sceneImageUrl(plan, s);
   if (url) {
     const img = el("img");
@@ -262,9 +264,9 @@ function sceneRow(node, plan, s, i) {
   } else t.classList.add("ph");
   t.appendChild(el("div", "no", String(i + 1)));
   st.board.appendChild(t);
-  // prompt box, SAME height as the tile
+  // prompt box, SAME height as the tile (width 250 = the Director's prompt column)
   const box = el("div", "imsb-p");
-  box.style.cssText = `left:${B + GAP}px;top:${top}px;width:${PROMPT_W}px;height:${TILE_H}px`;
+  box.style.cssText = `left:${iw + SB_GAP}px;top:${top}px;width:${SB_PROMPT_W}px;height:${ih}px`;
   const hd = el("div", "hd");
   // shot select (the 11 SHOTS values; a choice sets shot + shot_auto=false, "auto" sets shot_auto=true)
   const eff = s.shot_auto ? "auto" : (String(s.shot || "").trim() || "auto");
@@ -315,21 +317,21 @@ function sceneRow(node, plan, s, i) {
   };
   box.appendChild(ed);
   st.board.appendChild(box);
-  // drafts A-D (text), click = pick via the writer route
+  // drafts A-D: text boxes of the tile height (the letter in its own 18 px head row, the text below),
+  // click = pick via the writer route, the picked one outlined black
   const drafts = Array.isArray(s.drafts) ? s.drafts.filter((d) => d && typeof d === "object") : [];
   let pick = parseInt(s.pick, 10);
   if (!Number.isInteger(pick) || pick < 0 || pick >= drafts.length) pick = Math.max(0, drafts.length - 1);
-  const items = drafts.map((d, k) => ({
-    label: "ABCD"[k],
-    text: String(d.edit || "").trim() || String(d.beat || "").trim() || "",
-    empty: !String(d.edit || "").trim() && !String(d.beat || "").trim(),
-    title: `Draft ${"ABCD"[k]} - click to restore it (pick ${k})`,
-  }));
-  const vc = variantColumns(items, pick, (k) => pickDraft(node, s.id, k), { h: VAR_H, fmt: VAR_FMT });
-  vc.style.position = "absolute";
-  vc.style.left = `${B + GAP + PROMPT_W + GAP}px`;
-  vc.style.top = `${top + (TILE_H - VAR_H) / 2}px`;
-  st.board.appendChild(vc);
+  drafts.forEach((d, k) => {
+    const db = el("div", "imw-d");
+    if (k === pick) db.classList.add("sel");
+    db.style.cssText = `left:${iw + SB_GAP + SB_PROMPT_W + SB_GAP + k * (SB_DRAFT_W + SB_GAP)}px;top:${top}px;width:${SB_DRAFT_W}px;height:${ih}px`;
+    db.title = `Draft ${"ABCD"[k]} - click to restore it (pick ${k})`;
+    db.appendChild(el("div", "hd", "ABCD"[k]));
+    db.appendChild(el("div", "tx", String(d.edit || "").trim() || String(d.beat || "").trim() || ""));
+    db.onclick = () => pickDraft(node, s.id, k);
+    st.board.appendChild(db);
+  });
 }
 
 export function render(node) {
@@ -338,20 +340,19 @@ export function render(node) {
   const plan = readPlan(node);
   const scenes = plan ? plan.scenes.filter((s) => s && typeof s === "object") : [];
   const cast = plan ? (plan.cast || []).filter((c) => c && typeof c === "object") : [];
-  const fmt = writerFormat(node);
-  const B = Math.max(60, Math.round((TILE_H * fmt.w / fmt.h) / 10) * 10);
-  const castOff = cast.length ? CAST_H + GAP : 0;
-  const varW = Math.round(VAR_H * VAR_FMT);
-  const w = 2 * MARGIN + B + GAP + PROMPT_W + GAP + 4 * varW + 3 * VAR_GAP;
-  const h = scenes.length ? castOff + scenes.length * ROW_H - GAP : 0;
-  st.size = { B, castOff, w, h };
+  const { iw, ih, row } = sbGeom(node);
+  const castOff = cast.length ? CAST_H + SB_GAP : 0;
+  const nDrafts = scenes.reduce((m, s) => Math.max(m, Array.isArray(s.drafts) ? s.drafts.length : 0), 0);
+  const w = up10(2 * SB_MARGIN + iw + SB_GAP + SB_PROMPT_W + nDrafts * (SB_GAP + SB_DRAFT_W));
+  const h = scenes.length ? castOff + scenes.length * row - SB_GAP : 0;
+  st.size = { iw, ih, row, castOff, w, h };
   st.cnt.textContent = String(scenes.length || (parseInt(imWidget(node, "scenes")?.value, 10) || 0));
   st.board.replaceChildren();
   st.board.style.height = `${h}px`;
   if (cast.length) st.board.appendChild(castBar(node, plan, cast));
   scenes.forEach((s, i) => sceneRow(node, plan, s, i));
   st.w = node.size[0];
-  node.setSize([Math.max(w, node.size[0]), node.computeSize()[1]]);
+  node.setSize([w, node.computeSize()[1]]);
   node.setDirtyCanvas?.(true, true);
   st.sig = signature(node);
 }
@@ -398,7 +399,7 @@ function addWriter(node) {
   const board = el("div", "imsb-bd");
   root.append(tb, board);
   const st = node._imw = { root, board, pbar, cnt: num, bWrite, size: null, sig: "", w: 0, busy: false };
-  const height = () => TOOLBAR_H + (st.size?.h || 0) + 8;
+  const height = () => up10(SB_TOOLBAR_H + (st.size?.h || 0) + 8);
   const dw = node.addDOMWidget("im_writer", "div", root, { serialize: false, getMinHeight: height, getMaxHeight: height });
   dw.serialize = false;   // the option alone does not keep it out of widgets_values (would drop all values on load)
   Object.defineProperty(dw, "width", { get: () => node.size[0], set() {}, configurable: true });
@@ -429,11 +430,16 @@ app.registerExtension({
   nodeCreated(node) {
     if (node.comfyClass !== "InfiniteMovieWriter") return;
     addWriter(node);
-    setTimeout(() => imToggleWidget(imWidget(node, "plan"), false), 0);
+    // plan and scenes are edited on the board (the toolbar keeps the scene count) - hide both widgets
+    setTimeout(() => { imToggleWidget(imWidget(node, "plan"), false); imToggleWidget(imWidget(node, "scenes"), false); }, 0);
     const onConfigure = node.onConfigure;
     node.onConfigure = function (...args) {
       const r = onConfigure?.apply(this, args);
-      setTimeout(() => { render(this); imToggleWidget(imWidget(this, "plan"), false); }, 0);
+      setTimeout(() => {
+        render(this);
+        imToggleWidget(imWidget(this, "plan"), false);
+        imToggleWidget(imWidget(this, "scenes"), false);
+      }, 0);
       return r;
     };
   },

@@ -12,13 +12,12 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { fcReviewToast, getLink, imWidget, settingsNodeOf } from "./im_common.js";
-import { imResolveSize } from "./im_settings.js";
 import "./im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-bd)
-import { cleanTitle, variantColumns } from "./im_sb_variants.js";
+import { cleanTitle } from "./im_sb_variants.js";
+import { SB_GAP, SB_MARGIN, SB_PROMPT_W, SB_TOOLBAR_H, sbGeom, sbSig, up10 } from "./im_sb_geom.js";
 
-// 10 px grid: positions and sizes on 10 px (the toolbar height 66 px is the Director's .imsb-tb class).
-const GAP = 10, MARGIN = 10, TOOLBAR_H = 66, CAST_H = 100, ROW_H = 130, TILE_H = 120;
-const PROMPT_W = 250, VAR_H = 100, VAR_FMT = 0.8, VAR_GAP = 6;
+// 10 px grid: positions and sizes on 10 px. The board geometry (tile iw x ih, row = ih + 10, film format
+// from the Settings node) is the Director/Cut height system (im_sb_geom.js).
 const MAX_VARIANTS = 4, MAX_REFS = 8;
 
 const CSS = `
@@ -32,6 +31,7 @@ const CSS = `
 .ima-chip { background:#000a; border:1px solid #4a4a4a; border-radius:3px; padding:0 5px; line-height:16px;
   font:600 10px system-ui; color:#ddd; cursor:pointer; }
 .ima-chip:hover { background:#383838; }
+.imsb-t.ima-sel { border:3px solid #000; }   // the picked variant, outlined black
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
 
@@ -295,20 +295,20 @@ function tileBase(node, plan, item, left, top, w, h, badge, chipBottom) {
 }
 
 function castTile(node, plan, c, i) {
-  const st = node._ima, { B } = st.size;
-  const t = tileBase(node, plan, c, i * (B + GAP), 0, B, CAST_H,
+  const st = node._ima, { iw, ih } = st.size;
+  const t = tileBase(node, plan, c, i * (iw + SB_GAP), 0, iw, ih,
     String(c.kind || "").trim() || String(i + 1), 20);
   t.appendChild(el("div", "lb", c.name || c.id));
   st.board.appendChild(t);
 }
 
 function sceneRow(node, plan, s, i) {
-  const st = node._ima, { B, castOff } = st.size;
-  const top = castOff + i * ROW_H;
-  st.board.appendChild(tileBase(node, plan, s, 0, top, B, TILE_H, String(i + 1), 4));
+  const st = node._ima, { iw, ih, row, castOff } = st.size;
+  const top = castOff + i * row;
+  st.board.appendChild(tileBase(node, plan, s, 0, top, iw, ih, String(i + 1), 4));
   // prompt box, SAME height as the tile (the image prompt or the edit field, editable)
   const box = el("div", "imsb-p");
-  box.style.cssText = `left:${B + GAP}px;top:${top}px;width:${PROMPT_W}px;height:${TILE_H}px`;
+  box.style.cssText = `left:${iw + SB_GAP}px;top:${top}px;width:${SB_PROMPT_W}px;height:${ih}px`;
   box.appendChild(el("div", "hd", `Scene ${i + 1}`));
   const ed = document.createElement("div");
   ed.contentEditable = "true";
@@ -326,28 +326,33 @@ function sceneRow(node, plan, s, i) {
   };
   box.appendChild(ed);
   st.board.appendChild(box);
-  // variant columns (images), click = pick
+  // variant tiles (images), each iw x ih, click = pick, the picked one outlined black
   const variants = Array.isArray(s.variants) ? s.variants.filter((v) => v && typeof v === "object") : [];
   const pick = pickedIndex(s);
-  const items = variants.map((v, k) => ({
-    label: "ABCD"[k],
-    img: variantUrl(plan, s, k),
-    empty: !String(v.file || "").trim(),
-    title: `Variant ${"ABCD"[k]}${v.file ? "" : " (pending)"} - click to pick`,
-  }));
-  const vc = variantColumns(items, pick, (k) => {
-    const w = writerNodeOf(node);
-    const p = w && readPlan(w);
-    const sc = p?.scenes?.[i];
-    if (!sc) return;
-    sc.pick = k;
-    writePlan(w, p);
-    render(node);
-  }, { h: VAR_H, fmt: VAR_FMT });
-  vc.style.position = "absolute";
-  vc.style.left = `${B + GAP + PROMPT_W + GAP}px`;
-  vc.style.top = `${top + (TILE_H - VAR_H) / 2}px`;
-  st.board.appendChild(vc);
+  variants.forEach((v, k) => {
+    const vt = el("div", "imsb-t");
+    if (k === pick) vt.classList.add("ima-sel");
+    vt.style.cssText = `left:${iw + SB_GAP + SB_PROMPT_W + SB_GAP + k * (iw + SB_GAP)}px;top:${top}px;width:${iw}px;height:${ih}px`;
+    vt.title = `Variant ${"ABCD"[k]}${v.file ? "" : " (pending)"} - click to pick`;
+    const url = variantUrl(plan, s, k);
+    if (url) {
+      const img = el("img");
+      img.src = url;
+      img.draggable = false;
+      vt.appendChild(img);
+    } else vt.classList.add("ph");
+    vt.appendChild(el("div", "no", "ABCD"[k]));
+    vt.onclick = () => {
+      const w = writerNodeOf(node);
+      const p = w && readPlan(w);
+      const sc = p?.scenes?.[i];
+      if (!sc) return;
+      sc.pick = k;
+      writePlan(w, p);
+      render(node);
+    };
+    st.board.appendChild(vt);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -374,22 +379,11 @@ async function doExport(node) {
 // Board geometry + render
 // ---------------------------------------------------------------------------
 
-// Film format for the tiles: the Settings aspect (imResolveSize), the task fallback 16:9 when there is
-// no Settings node or the aspect is "from images" (the image size is not known here).
-function artistFormat(node) {
-  const s = settingsOf(node);
-  const aspect = s ? imWidget(s, "aspect")?.value : "";
-  if (!aspect || aspect === "from images") return { w: 16, h: 9 };
-  const [w, h] = imResolveSize(aspect, imWidget(s, "long_side")?.value || 960);
-  return { w, h };
-}
-
+// The board re-renders when the plan of the Writer, the film format (Settings) or a reconnect changes.
 function signature(node) {
   const w = writerNodeOf(node);
-  const s = settingsOf(node);
   const link = (n, k) => n?.inputs?.find((i) => i.name === k)?.link;
-  return [imWidget(w, "plan")?.value, imWidget(s, "aspect")?.value, imWidget(s, "long_side")?.value,
-    link(node, "plan"), link(node, "sync")].join("|");
+  return [imWidget(w, "plan")?.value, sbSig(node), link(node, "plan"), link(node, "sync")].join("|");
 }
 
 export function render(node) {
@@ -399,15 +393,12 @@ export function render(node) {
   const plan = w ? readPlan(w) : null;
   const scenes = plan ? plan.scenes.filter((s) => s && typeof s === "object") : [];
   const cast = plan ? (plan.cast || []).filter((c) => c && typeof c === "object") : [];
-  const fmt = artistFormat(node);
-  const B = Math.max(60, Math.round((TILE_H * fmt.w / fmt.h) / 10) * 10);
-  const castOff = cast.length ? CAST_H + GAP : 0;
-  const varW = Math.round(VAR_H * VAR_FMT);
-  const rowW = B + GAP + PROMPT_W + GAP + 4 * varW + 3 * VAR_GAP;
-  const castW = cast.length ? cast.length * (B + GAP) - GAP : 0;
-  const wpx = 2 * MARGIN + Math.max(rowW, castW);
-  const h = (cast.length ? CAST_H + GAP : 0) + (scenes.length ? scenes.length * ROW_H - GAP : 0);
-  st.size = { B, castOff, w: wpx, h };
+  const { iw, ih, row } = sbGeom(node);
+  const castOff = cast.length ? row : 0;
+  const nVar = scenes.reduce((m, s) => Math.max(m, Array.isArray(s.variants) ? s.variants.length : 0), 0);
+  const wpx = up10(2 * SB_MARGIN + iw + SB_GAP + SB_PROMPT_W + nVar * (SB_GAP + iw));
+  const h = (cast.length ? row : 0) + (scenes.length ? scenes.length * row - SB_GAP : 0);
+  st.size = { iw, ih, row, castOff, w: wpx, h };
   // RENDER n: the variants with an empty file (cast + scenes)
   let n = 0;
   for (const item of [...cast, ...scenes])
@@ -420,7 +411,7 @@ export function render(node) {
   cast.forEach((c, i) => castTile(node, plan, c, i));
   scenes.forEach((s, i) => sceneRow(node, plan, s, i));
   st.w = node.size[0];
-  node.setSize([Math.max(wpx, node.size[0]), node.computeSize()[1]]);
+  node.setSize([wpx, node.computeSize()[1]]);
   node.setDirtyCanvas?.(true, true);
   st.sig = signature(node);
 }
@@ -445,7 +436,7 @@ function addArtist(node) {
   const board = el("div", "imsb-bd");
   root.append(tb, board);
   const st = node._ima = { root, board, bRender, status, size: null, sig: "", w: 0 };
-  const height = () => TOOLBAR_H + (st.size?.h || 0) + 8;
+  const height = () => up10(SB_TOOLBAR_H + (st.size?.h || 0) + 8);
   const dw = node.addDOMWidget("im_artist", "div", root, { serialize: false, getMinHeight: height, getMaxHeight: height });
   dw.serialize = false;   // the option alone does not keep it out of widgets_values (would drop all values on load)
   Object.defineProperty(dw, "width", { get: () => node.size[0], set() {}, configurable: true });

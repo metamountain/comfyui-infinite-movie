@@ -74,9 +74,100 @@ function placeCol(nodes, side, help, x, y, w) {
   for (const n of nodes) { n.pos = [x + PAD, top + T]; top += T + n.size[1] + NGAP; }
 }
 
+// ---------------------------------------------------------------------------
+// Storyboard workflow (task 180): the graph has a Writer (no Director). Columns left to right
+// Settings | Writer | Artist, top flush, the image engine group below the Artist. Same group
+// language as the film workflow (MINW, HEAD, PAD, role colors, everything on R). The film path
+// below is untouched.
+// ---------------------------------------------------------------------------
+
+const SB_ROLE_COLORS = { settings: "#8a6d3a", writer: "#6a4a8a", artist: "#3a8a7a", engine: "#5a4a8a" };   // film workflow roles
+
+// A group per role title: reuse the existing one (idempotent), otherwise create it.
+function sbGroupOf(g, title, color) {
+  const existing = (g._groups || []).find((x) => (x.title || "") === title);
+  if (existing) { existing.color = color; return existing; }
+  const GroupCls = globalThis.LiteGraph?.LGraphGroup || globalThis.LGraphGroup;
+  const grp = new GroupCls(title);
+  grp.color = color;
+  g.add(grp);
+  return grp;
+}
+
+function fcStoryboardLayout(g, second = false) {
+  // Same grid rules as the film workflow: every node size rounded up to R first.
+  for (const n of g._nodes || []) n.size = [up(n.size[0]), up(n.size[1])];
+  const cls = (n) => n?.comfyClass || n?.type;
+  const byType = (t) => (g._nodes || []).filter((n) => cls(n) === t);
+  const settings = byType("InfiniteMovieSettings");
+  const writers = byType("InfiniteMovieWriter");
+  const artists = byType("InfiniteMovieArtist");
+  if (!writers.length) return;
+  // Engine members: everything reachable from Image Engine In via its output links, plus Out.
+  const engineIn = byType("InfiniteMovieImageEngineIn")[0];
+  const engineOut = byType("InfiniteMovieImageEngineOut")[0];
+  const engineMembers = [];
+  if (engineIn) {
+    const seen = new Set([engineIn]);
+    const queue = [engineIn];
+    while (queue.length) {
+      const n = queue.shift();
+      for (const o of n.outputs || [])
+        for (const lid of o.links || []) {
+          const l = g.links?.[lid] ?? g.links?.get?.(lid);
+          const t = l && g.getNodeById(l.target_id);
+          if (t && !seen.has(t)) { seen.add(t); queue.push(t); }
+        }
+    }
+    for (const n of seen) engineMembers.push(n);
+  }
+  if (engineOut && !engineMembers.includes(engineOut)) engineMembers.push(engineOut);
+  // One group per role: nodes stacked vertically at their natural size (never stretched - the
+  // Writer/Artist boards re-render to their exact width and would fight a stretch).
+  const placeCol = (title, color, nodes, x, y) => {
+    if (!nodes.length) return null;
+    const grp = sbGroupOf(g, title, color);
+    const w = up(Math.max(MINW, ...nodes.map((n) => n.size[0])) + 2 * PAD);
+    const h = up(HEAD + T + nodes.reduce((s, n) => s + n.size[1] + NGAP, -NGAP) + PAD);
+    let ny = y + HEAD + T;
+    for (const n of nodes) { n.pos = [x + PAD, ny]; ny += T + n.size[1] + NGAP; }
+    grp.pos = [x, y];
+    grp.size = [w, h];
+    grp.recomputeInsideNodes?.();
+    return { grp, w, h };
+  };
+  const involved = [...settings, ...writers, ...artists, ...engineMembers];
+  const X0 = involved.length ? snap(Math.min(...involved.map((n) => n.pos[0]))) : 0;
+  const Y0 = involved.length ? snap(Math.min(...involved.map((n) => n.pos[1]))) : 0;
+  let x = X0, last = null;
+  for (const [title, color, nodes] of [
+    ["1 · Settings", SB_ROLE_COLORS.settings, settings],
+    ["2 · Writer", SB_ROLE_COLORS.writer, writers],
+    ["3 · Artist", SB_ROLE_COLORS.artist, artists],
+  ]) {
+    const c = placeCol(title, color, nodes, x, Y0);
+    if (c) { x += c.w + GAP; last = c; }
+  }
+  // Engine below the Artist (or the last placed column), same x.
+  if (engineMembers.length && last) {
+    placeCol("0 · Image Engine", SB_ROLE_COLORS.engine, engineMembers, last.grp.pos[0], last.grp.pos[1] + last.grp.size[1] + GAP);
+  }
+  // Grid: every node and group position on R (sizes are already multiples of R).
+  for (const n of g._nodes || []) { n.pos = [snap(n.pos[0]), snap(n.pos[1])]; n.size = [up(n.size[0]), up(n.size[1])]; }
+  for (const gr of g._groups || []) { gr.pos = [snap(gr.pos[0]), snap(gr.pos[1])]; gr.size = [up(gr.size[0]), up(gr.size[1])]; }
+  g.setDirtyCanvas?.(true, true);
+  // Second pass: newly created nodes only get their real height after the first draw.
+  if (!second) setTimeout(() => fcStoryboardLayout(g, true), 250);
+}
+
 export function fcWorkflowLayout(director, second = false) {
   const g = director?.graph || app.graph;
   if (!g) return;
+  // Storyboard workflow (Writer/Artist, no Director): its own layout, the film path below is untouched.
+  if ((g._nodes || []).some((n) => (n.comfyClass || n.type) === "InfiniteMovieWriter")) {
+    fcStoryboardLayout(g, second);
+    return;
+  }
   // Adapt Choose to the current shot count, then measure.
   fcChooseRefreshAll();
   // user 2026-11-15 ("all my nodes, MM nodes too, on the 10 grid"): every node's size rounded up to R first
@@ -380,4 +471,8 @@ export function fcWorkflowLayout(director, second = false) {
   // first draw - without re-measuring they overlap.
   if (!second) setTimeout(() => fcWorkflowLayout(director, true), 250);
 }
+
+// Test hook (tools/sb_layout_test.py): the storyboard workflow has no AUTO LAYOUT button
+// (that one lives on the Director, which the storyboard workflow does not have).
+window.__imAutoLayout = fcWorkflowLayout;
 
