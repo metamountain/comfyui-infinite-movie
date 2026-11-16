@@ -1,6 +1,8 @@
-"""Infinite Movie · Artist (174b): renders the pending images of the storyboard plan
+"""Infinite Movie · Artist (174b/174c): renders the pending images of the storyboard plan
 with the image engine (FLUX.2 Klein, 0-8 reference images) into
-<output>/Infinite Movie/Storyboards/<title>/work/ as <id>_<seed>.png.
+<output>/Infinite Movie/Storyboards/<title>/work/ as <id>_<seed>.png. The export route
+(POST /infinite_movie/artist/export) writes the picked scene PNGs + transition TXTs, the
+cast, all variants and plan.json (work/) to <folder>/Storyboards/<title>/.
 
 The Artist sits after the Writer (the plan travels over sync, the plan input wins).
 It renders every cast item and scene whose picked variant has an empty file
@@ -19,6 +21,7 @@ import copy
 import json
 import os
 import re
+import shutil
 
 import numpy as np
 import torch
@@ -69,6 +72,63 @@ def image_size(settings) -> tuple[int, int]:
         scale = (max_area / area) ** 0.5
         w, h = int(w * scale), int(h * scale)
     return max((int(w) // 16) * 16, 16), max((int(h) // 16) * 16, 16)
+
+
+# Export (174c)
+
+def export_plan(plan, folder) -> str:
+    """Export the storyboard to <folder>/Storyboards/<title>/: <title>_NN.png (the picked
+    scene variant, two digits) + <title>_NN.txt (the transition, none for the last scene);
+    the cast, all variants and plan.json go to work/. Same-named files are replaced, nothing
+    else is deleted. folder (the settings output folder) must stay under the output directory
+    (no '..'). Returns the exported project folder."""
+    d = _parse_plan(plan)
+    if d is None:
+        raise ValueError("InfiniteMovieArtist: no plan")
+    root = os.path.abspath(_output_root())
+    base = str(folder or "").strip()
+    if base:
+        if ".." in base.replace("\\", "/").split("/"):
+            raise ValueError("InfiniteMovieArtist: folder must not contain '..'")
+        if not os.path.isabs(base):
+            base = os.path.join(root, base)
+        else:
+            from .media import _inside
+            if not _inside(base, root):
+                raise ValueError("InfiniteMovieArtist: folder must stay under the output directory")
+    else:
+        base = root
+    title = str(d.get("title") or "").strip() or " ".join(str(d.get("story") or "").split()[:3])
+    title = _clean_title(title)
+    dest = os.path.join(base, "Storyboards", title)
+    dest_work = os.path.join(dest, "work")
+    src_work = work_dir(str(d.get("title") or "").strip())
+    os.makedirs(dest_work, exist_ok=True)
+
+    def _copy(name, dst):
+        # file names come from the plan (client data): plain names only, never a path
+        src = os.path.join(src_work, os.path.basename(str(name)))
+        if os.path.isfile(src) and os.path.abspath(src) != os.path.abspath(dst):
+            shutil.copy2(src, dst)
+
+    scenes = [s for s in (d.get("scenes") or []) if isinstance(s, dict)]
+    for i, s in enumerate(scenes, start=1):
+        f = str(_picked_variant(s).get("file") or "").strip()
+        if f:
+            _copy(f, os.path.join(dest, f"{title}_{i:02d}.png"))
+        if i < len(scenes) and str(s.get("transition") or "").strip():
+            with open(os.path.join(dest, f"{title}_{i:02d}.txt"), "w", encoding="utf-8") as fh:
+                fh.write(str(s["transition"]).strip() + "\n")
+    for c in (d.get("cast") or []):
+        if isinstance(c, dict) and str(_picked_variant(c).get("file") or "").strip():
+            _copy(_picked_variant(c)["file"], os.path.join(dest_work, f"{title}_cast_{c.get('id') or 'x'}.png"))
+    for item in list(d.get("cast") or []) + scenes:
+        for v in (item.get("variants") or []):
+            if isinstance(v, dict) and str(v.get("file") or "").strip():
+                _copy(v["file"], os.path.join(dest_work, os.path.basename(str(v["file"]))))
+    with open(os.path.join(dest_work, "plan.json"), "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False, indent=2)
+    return dest
 
 
 # Plan helpers (contract v1)
@@ -593,3 +653,35 @@ class InfiniteMovieArtist(io.ComfyNode):
 
 
 ARTIST_NODE_LIST = [InfiniteMovieArtist, InfiniteMovieArtistLoad, InfiniteMovieArtistPrep, InfiniteMovieArtistSave]
+
+
+def _register_routes():
+    """POST /infinite_movie/artist/export {plan, folder} -> {folder} | {error}: export the
+    storyboard to <folder>/Storyboards/<title>/ (folder = the settings output folder, must
+    stay under the output dir). Only local callers (settings_nodes._own_addresses); the
+    export runs in a worker thread (asyncio.to_thread)."""
+    import asyncio
+    try:
+        from aiohttp import web
+        from server import PromptServer
+
+        from .settings_nodes import _own_addresses
+
+        @PromptServer.instance.routes.post("/infinite_movie/artist/export")
+        async def _export(request):
+            if (request.remote or "") not in _own_addresses():
+                return web.json_response({"error": "only from this computer"}, status=403)
+            try:
+                data = await request.json()
+            except Exception:  # noqa: BLE001
+                data = {}
+            try:
+                folder = await asyncio.to_thread(export_plan, data.get("plan"), data.get("folder"))
+            except (ValueError, RuntimeError, OSError) as e:
+                return web.json_response({"error": str(e)})
+            return web.json_response({"folder": folder})
+    except Exception as e:  # noqa: BLE001
+        print(f"[InfiniteMovieArtist] artist route not registered: {e}")
+
+
+_register_routes()
