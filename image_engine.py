@@ -286,9 +286,8 @@ def image_template(dynprompt_or_api, in_id) -> dict:
 # Known classes in the image engine template (flux_klein_api.json + SaveImage).
 _KNOWN_CLASSES = {
     "UNETLoader", "CLIPLoader", "VAELoader", "CLIPTextEncode", "LoadImage",
-    "ImageScaleToTotalPixels", "VAEEncode", "ReferenceLatent", "CFGGuider",
-    "Flux2Scheduler", "KSamplerSelect", "RandomNoise", "EmptyFlux2LatentImage",
-    "SamplerCustomAdvanced", "VAEDecode", "SaveImage",
+    "ImageScaleToTotalPixels", "VAEEncode", "ReferenceLatent", "ConditioningZeroOut",
+    "KSampler", "EmptyFlux2LatentImage", "VAEDecode", "SaveImage",
 }
 
 
@@ -391,12 +390,11 @@ def build_image_job(template: dict, prompt: str, seed: int,
         if n.get("class_type") == "CLIPTextEncode" and n.get("inputs", {}).get("text") == PROMPT_MARKER:
             n["inputs"]["text"] = prompt
     for nid, n in job.items():
-        if n.get("class_type") == "RandomNoise":
-            n["inputs"]["noise_seed"] = seed
+        if n.get("class_type") == "KSampler":
+            n["inputs"]["seed"] = seed
     fw, fh = _fit_size(width, height)
     for nid, n in job.items():
-        cls = n.get("class_type")
-        if cls in ("Flux2Scheduler", "EmptyFlux2LatentImage"):
+        if n.get("class_type") == "EmptyFlux2LatentImage":
             n["inputs"]["width"] = fw
             n["inputs"]["height"] = fh
 
