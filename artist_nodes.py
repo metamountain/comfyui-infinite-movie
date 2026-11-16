@@ -64,14 +64,17 @@ def work_dir(title: str) -> str:
 
 
 def image_size(settings) -> tuple[int, int]:
-    """(width, height) from the settings aspect/long_side, scaled down to <= 1 MP, multiples of 16."""
+    """(width, height) from the settings aspect/long_side (resolve_size, 32 grid), scaled
+    proportionally to <= 1 MP and rounded to 32 again (like resolve_size): the ratio stays
+    within ~1 % of the film size (175 anm. 1: 912x1136 vs 1088x1344)."""
     w, h = resolve_size(get_setting(settings, "aspect"), get_setting(settings, "long_side"))
     area = int(w) * int(h)
     max_area = 1024 * 1024
     if area > max_area:
         scale = (max_area / area) ** 0.5
         w, h = int(w * scale), int(h * scale)
-    return max((int(w) // 16) * 16, 16), max((int(h) // 16) * 16, 16)
+    r32 = lambda v: max(32, int(round(v / 32)) * 32)
+    return r32(w), r32(h)
 
 
 # Export (174c)
