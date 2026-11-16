@@ -94,6 +94,51 @@ function sbGroupOf(g, title, color) {
   return grp;
 }
 
+// user 2026-11-13 ("compress the engine"): help on the LEFT, the nodes in columns by data flow (column = longest
+// chain of links from an engine-internal source: loaders -> Engine In -> sampler -> decode -> Engine Out), each column
+// stacked top-down. Height = max(help, tallest column). Shared by the film and the storyboard layout. Returns {w, h}.
+function engineColumns(g, ms, help, ex, top, maxH = Infinity) {
+  const set = new Set(ms), depth = new Map();
+  const dep = (n, guard = 0) => {
+    if (depth.has(n)) return depth.get(n);
+    if (guard > 40) return 0;
+    let d = 0;
+    for (const i of n.inputs || []) {
+      if (i.link == null) continue;
+      const l = g.links?.[i.link] ?? g.links?.get?.(i.link);
+      const o = l && g.getNodeById(l.origin_id);
+      if (o && set.has(o) && o !== n) d = Math.max(d, dep(o, guard + 1) + 1);
+    }
+    depth.set(n, d);
+    return d;
+  };
+  ms.forEach((n) => dep(n));
+  const cols = [];
+  for (const n of [...ms].sort((a, b) => a.pos[1] - b.pos[1])) (cols[depth.get(n)] ||= []).push(n);
+  // maxH (storyboard, task 182): a column taller than maxH wraps into several columns side by side (8 reference
+  // chains would otherwise stack into a tower); the film engine keeps one column per depth (maxH = Infinity).
+  const used = [];
+  for (const c of cols.filter(Boolean)) {
+    let cur = [], h = 0;
+    for (const n of c) {
+      const nh = T + n.size[1] + NGAP;
+      if (cur.length && h + nh > maxH) { used.push(cur); cur = []; h = 0; }
+      cur.push(n); h += nh;
+    }
+    if (cur.length) used.push(cur);
+  }
+  const helpW = help ? help.size[0] + PAD : 0;
+  let cx = ex + PAD + helpW, bh = 0;
+  for (const c of used) {
+    let cy = top + HEAD + T;
+    for (const n of c) { n.pos = [cx, cy]; cy += n.size[1] + NGAP + T; }
+    bh = Math.max(bh, cy - NGAP - T - (top + HEAD));
+    cx += Math.max(...c.map((n) => n.size[0])) + PAD;
+  }
+  if (help) help.pos = [ex + PAD, top + HEAD + T];
+  return { w: Math.max(MINW, cx - ex), h: HEAD + Math.max(help ? T + help.size[1] : 0, bh) + PAD };
+}
+
 function fcStoryboardLayout(g, second = false) {
   // Same grid rules as the film workflow: every node size rounded up to R first.
   for (const n of g._nodes || []) n.size = [up(n.size[0]), up(n.size[1])];
@@ -103,34 +148,26 @@ function fcStoryboardLayout(g, second = false) {
   const writers = byType("InfiniteMovieWriter");
   const artists = byType("InfiniteMovieArtist");
   if (!writers.length) return;
-  // Engine members: everything reachable from Image Engine In via its output links, plus Out.
-  const engineIn = byType("InfiniteMovieImageEngineIn")[0];
-  const engineOut = byType("InfiniteMovieImageEngineOut")[0];
-  const engineMembers = [];
-  if (engineIn) {
-    const seen = new Set([engineIn]);
-    const queue = [engineIn];
-    while (queue.length) {
-      const n = queue.shift();
-      for (const o of n.outputs || [])
-        for (const lid of o.links || []) {
-          const l = g.links?.[lid] ?? g.links?.get?.(lid);
-          const t = l && g.getNodeById(l.target_id);
-          if (t && !seen.has(t)) { seen.add(t); queue.push(t); }
-        }
-    }
-    for (const n of seen) engineMembers.push(n);
-  }
-  if (engineOut && !engineMembers.includes(engineOut)) engineMembers.push(engineOut);
-  // One group per role: nodes stacked vertically at their natural size (never stretched - the
+  // Engine members (task 182): every node that is not Settings/Writer/Artist and not a note - the loaders, Image Engine
+  // In/Out and the model chain between them. (Following Engine In's links reached the Artist via its `engine` input
+  // and missed the loaders.)
+  const pack = new Set([...settings, ...writers, ...artists]);
+  const engineMembers = (g._nodes || []).filter((n) => !pack.has(n) && !isNote(n));
+  // Help notes "Help: N · …" (task 182, like the film workflow): on top INSIDE their group, group width minus PAD on
+  // both sides, HELP_H tall; the engine help sits on the LEFT of the engine group.
+  const notes = (g._nodes || []).filter((n) => isNote(n) && isHelp(n));
+  const helpFor = (title) => notes.find((n) => helpFits(n, { title })) || null;
+  const HELP_H = 270;
+  // One group per role: help on top, nodes stacked below at their natural size (never stretched - the
   // Writer/Artist boards re-render to their exact width and would fight a stretch).
   const placeCol = (title, color, nodes, x, y) => {
     if (!nodes.length) return null;
-    const grp = sbGroupOf(g, title, color);
-    const w = up(Math.max(MINW, ...nodes.map((n) => n.size[0])) + 2 * PAD);
-    const h = up(HEAD + T + nodes.reduce((s, n) => s + n.size[1] + NGAP, -NGAP) + PAD);
+    const grp = sbGroupOf(g, title, color), help = helpFor(title);
+    const w = up(Math.max(MINW, ...nodes.map((n) => n.size[0] + 2 * PAD)));
     let ny = y + HEAD + T;
+    if (help) { help.size = [w - 2 * PAD, HELP_H]; help.pos = [x + PAD, ny]; ny += HELP_H + NGAP + T; }
     for (const n of nodes) { n.pos = [x + PAD, ny]; ny += T + n.size[1] + NGAP; }
+    const h = up(ny - NGAP - T - y + PAD);
     grp.pos = [x, y];
     grp.size = [w, h];
     grp.recomputeInsideNodes?.();
@@ -139,18 +176,24 @@ function fcStoryboardLayout(g, second = false) {
   const involved = [...settings, ...writers, ...artists, ...engineMembers];
   const X0 = involved.length ? snap(Math.min(...involved.map((n) => n.pos[0]))) : 0;
   const Y0 = involved.length ? snap(Math.min(...involved.map((n) => n.pos[1]))) : 0;
-  let x = X0, last = null;
+  let x = X0, bottom = Y0;
   for (const [title, color, nodes] of [
     ["1 · Settings", SB_ROLE_COLORS.settings, settings],
     ["2 · Writer", SB_ROLE_COLORS.writer, writers],
     ["3 · Artist", SB_ROLE_COLORS.artist, artists],
   ]) {
     const c = placeCol(title, color, nodes, x, Y0);
-    if (c) { x += c.w + GAP; last = c; }
+    if (c) { x += c.w + GAP; bottom = Math.max(bottom, Y0 + c.h); }
   }
-  // Engine below the Artist (or the last placed column), same x.
-  if (engineMembers.length && last) {
-    placeCol("0 · Image Engine", SB_ROLE_COLORS.engine, engineMembers, last.grp.pos[0], last.grp.pos[1] + last.grp.size[1] + GAP);
+  // Engine (task 182, user: "build it yourself"): below the row, left-aligned with Settings, nodes in data-flow
+  // columns like the film engine (wide and flat instead of one tall tower), its help on the left.
+  if (engineMembers.length) {
+    const title = "0 · Image Engine", grp = sbGroupOf(g, title, SB_ROLE_COLORS.engine), help = helpFor(title);
+    if (help) help.size = [MINW - 2 * PAD, HELP_H];
+    const ey = bottom + GAP, { w, h } = engineColumns(g, engineMembers, help, X0, ey, 600);
+    grp.pos = [X0, ey];
+    grp.size = [up(w), up(h)];
+    grp.recomputeInsideNodes?.();
   }
   // Grid: every node and group position on R (sizes are already multiples of R).
   for (const n of g._nodes || []) { n.pos = [snap(n.pos[0]), snap(n.pos[1])]; n.size = [up(n.size[0]), up(n.size[1])]; }
@@ -277,36 +320,7 @@ export function fcWorkflowLayout(director, second = false) {
     // chain of links from an engine-internal source: loaders -> Engine In -> sampler -> decode -> Engine Out), each
     // column stacked top-down. Height = max(help, tallest column) instead of help + hand-made block.
     engines.forEach((e, k) => {
-      const ms = engineMembers[k], help = engineHelp[k];
-      const set = new Set(ms), depth = new Map();
-      const dep = (n, guard = 0) => {
-        if (depth.has(n)) return depth.get(n);
-        if (guard > 40) return 0;
-        let d = 0;
-        for (const i of n.inputs || []) {
-          if (i.link == null) continue;
-          const l = g.links?.[i.link] ?? g.links?.get?.(i.link);
-          const o = l && g.getNodeById(l.origin_id);
-          if (o && set.has(o) && o !== n) d = Math.max(d, dep(o, guard + 1) + 1);
-        }
-        depth.set(n, d);
-        return d;
-      };
-      ms.forEach((n) => dep(n));
-      const cols = [];
-      for (const n of [...ms].sort((a, b) => a.pos[1] - b.pos[1])) (cols[depth.get(n)] ||= []).push(n);
-      const used = cols.filter(Boolean);
-      const helpW = help ? help.size[0] + PAD : 0;
-      let cx = ex + PAD + helpW, bh = 0;
-      for (const c of used) {
-        let cy = TOP + HEAD + T;
-        for (const n of c) { n.pos = [cx, cy]; cy += n.size[1] + NGAP + T; }
-        bh = Math.max(bh, cy - NGAP - T - (TOP + HEAD));
-        cx += Math.max(...c.map((n) => n.size[0])) + PAD;
-      }
-      const w = Math.max(MINW, cx - ex);
-      const h = HEAD + Math.max(help ? T + help.size[1] : 0, bh) + PAD;
-      if (help) help.pos = [ex + PAD, TOP + HEAD + T];
+      const { w, h } = engineColumns(g, engineMembers[k], engineHelp[k], ex, TOP);
       e.pos = [ex, TOP]; e.size = [w, h];
       ex += w + GAP; HE = Math.max(HE, h);
     });
