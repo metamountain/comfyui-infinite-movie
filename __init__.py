@@ -35,6 +35,8 @@ _ENGINE_NODE_LIST = _import_node_list("engine_nodes", "ENGINE_NODE_LIST")
 _IMAGE_ENGINE_NODE_LIST = _import_node_list("image_engine", "IMAGE_ENGINE_NODE_LIST")
 # 173: writer (story -> storyboard plan, LLM stages via routes).
 _WRITER_NODE_LIST = _import_node_list("writer_nodes", "WRITER_NODE_LIST")
+# 174b: artist (storyboard plan -> images with the image engine, expanded graph).
+_ARTIST_NODE_LIST = _import_node_list("artist_nodes", "ARTIST_NODE_LIST")
 # 57d: settings node (shared settings). settings_nodes only imports .vram
 # (leaf) + lazy .autoprompt, so no cycle with .nodes.
 _SETTINGS_NODE_LIST = _import_node_list("settings_nodes", "SETTINGS_NODE_LIST")
@@ -108,7 +110,7 @@ class InfiniteMovieExtension(ComfyExtension):
     async def get_node_list(self):
         return (NODE_LIST + _AUTOPROMPT_NODE_LIST +
                 _RETIME_NODE_LIST + _REVIEW_NODE_LIST + _ENGINE_NODE_LIST + _IMAGE_ENGINE_NODE_LIST +
-                _SETTINGS_NODE_LIST + _WRITER_NODE_LIST + _CHUNK_UPSCALE_NODE_LIST + _RELAYVSR_NODE_LIST + _LLM_NODE_LIST + _AUDIO_NODE_LIST + _FILM_NODE_LIST +
+                _SETTINGS_NODE_LIST + _WRITER_NODE_LIST + _ARTIST_NODE_LIST + _CHUNK_UPSCALE_NODE_LIST + _RELAYVSR_NODE_LIST + _LLM_NODE_LIST + _AUDIO_NODE_LIST + _FILM_NODE_LIST +
                 _GIF_NODE_LIST + _LOOP_NODE_LIST)
 
 
