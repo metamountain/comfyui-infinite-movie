@@ -15,11 +15,11 @@ const FIELDS = [
 ];
 
 const CSS = `
-.imb-panel { width:100%; box-sizing:border-box; padding:10px;
+.imb-panel { width:100%; box-sizing:border-box; padding:6px;
   color:#dedede; background:#171717; border:1px solid #383838; border-radius:4px;
   font:12px system-ui,sans-serif; overflow:visible; }
 .imb-panel * { box-sizing:border-box; }
-.imb-head { display:flex; align-items:center; gap:10px; min-height:30px; }
+.imb-head { display:flex; align-items:center; gap:8px; min-height:24px; }
 .imb-title { font-size:13px; font-weight:700; color:#f0f0f0; letter-spacing:.02em; }
 .imb-sub { color:#969696; font-size:11px; margin-left:auto; }
 .imb-panel button { flex:none; color:#e6e6e6; background:#292929; border:1px solid #555;
@@ -34,7 +34,7 @@ const CSS = `
 .imb-panel textarea:focus,.imb-panel input:focus { border-color:#a78756; }
 .imb-premise-row { display:flex; gap:10px; align-items:flex-start; margin:6px 0 0; }
 .imb-premise-row .imb-premise { flex:1; margin:0; }
-.imb-premise { width:100%; height:64px; min-height:54px; margin:6px 0 0; }
+.imb-premise { width:100%; height:48px; min-height:44px; margin:4px 0 0; }
 .imb-section { margin-top:10px; border-top:1px solid #343434; padding-top:10px; }
 .imb-section-h { display:flex; align-items:center; gap:10px; margin-bottom:10px; color:#bbb; font-weight:700; }
 .imb-parts { display:flex; flex-direction:column; gap:10px; }

@@ -2,7 +2,7 @@
 import { boardGeometry } from "./im_storyboard_model.js";
 import { boardFormat } from "./im_storyboard_io.js";
 import { settingsNodeOf, getLink } from "./im_common.js";
-export const SB_GAP = 20, SB_MARGIN = 20, SB_CELL_W = 240, SB_CELL_H = 180, SB_PROMPT_W = 240, SB_DRAFT_W = 240, SB_TOOLBAR_H = 80, SB_HDR_H = 26;
+export const SB_GAP = 10, SB_MARGIN = 10, SB_CELL_W = 200, SB_CELL_H = 200, SB_PROMPT_W = 200, SB_DRAFT_W = 200, SB_TOOLBAR_H = 44, SB_HDR_H = 22;
 // The node whose Settings decide the format: own settings input, else the Writer behind `sync` (Artist).
 export function sbFormatNode(node) {
   if (settingsNodeOf(node)) return node;
@@ -38,8 +38,7 @@ export function sbSize(node, width) {
   // Sync per-scene row heights across Writer and Artist so Scene 1..4 sit on the exact same horizontal line.
   const rawRows = peers.map(n => (n._imw || n._ima)?.size?.ownRowHs || (n._imw || n._ima)?.size?.rowHs || []);
   const maxScenes = Math.max(0, ...rawRows.map(r => r.length));
-  const sharedRowHs = Array.from({ length: maxScenes }, (_, i) =>
-    up10(Math.max(SB_CELL_H, ...rawRows.map(r => r[i] || 0))));
+  const sharedRowHs = Array.from({ length: maxScenes }, () => SB_CELL_H);
   for (const peer of peers) {
     const st = peer._imw || peer._ima;
     if (st?.size && sharedRowHs.length && st.size.rowHs?.some((h, i) => h !== sharedRowHs[i])) {

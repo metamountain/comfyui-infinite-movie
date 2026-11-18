@@ -37,8 +37,8 @@ const CSS = `
   font:600 10px system-ui; color:#ddd; cursor:pointer; }
 .ima-chip:hover { background:#383838; }
 .imsb-t.ima-sel { border:3px solid #000; } /* the picked variant, outlined black */
-.ima-row { position:absolute; left:0; display:grid; gap:20px; align-items:stretch; }
-.ima-cell { width:240px; min-height:180px; box-sizing:border-box; padding:8px; display:flex; flex-direction:column;
+.ima-row { position:absolute; left:0; display:grid; gap:${GRID_COL_GAP}px; align-items:stretch; }
+.ima-cell { width:${GRID_CELL_W}px; min-height:${GRID_CELL_H}px; box-sizing:border-box; padding:6px; display:flex; flex-direction:column;
   gap:6px; color:#ddd; background:#1b1b1b; border:1px dashed #444; border-radius:3px; cursor:pointer; overflow:hidden; }
 .ima-cell.has-content { border-style:solid; }
 .ima-cell.picked { border:2px solid #000; padding:7px; }
@@ -62,11 +62,11 @@ const CSS = `
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px; box-sizing:border-box; }
 .ima-assets-title { flex:0 0 30px; height:30px; display:flex; align-items:center; padding:0 10px;
   border-bottom:1px solid #383838; color:#ddd; font:700 12px system-ui; letter-spacing:.04em; }
-.ima-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,240px); gap:20px; width:100%; }
-.ima-asset { position:relative; width:240px; height:250px; display:flex; flex-direction:column; gap:10px; }
-.ima-asset-prompt { box-sizing:border-box; width:240px; height:60px; flex:0 0 60px; overflow:hidden; padding:8px;
-  border:1px solid #494b4f; background:#303235; color:#c8c4cc; font:11px/1.35 system-ui; white-space:pre-wrap; }
-.ima-asset-preview { box-sizing:border-box; width:240px; height:140px; flex:0 0 140px; margin-left:0; object-fit:contain;
+.ima-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,200px); gap:10px; width:100%; }
+.ima-asset { position:relative; width:200px; height:auto; display:flex; flex-direction:column; gap:4px; }
+.ima-asset-prompt { box-sizing:border-box; width:200px; height:42px; flex:0 0 42px; overflow:auto; padding:4px;
+  border:1px solid #494b4f; background:#303235; color:#c8c4cc; font:11px/1.3 system-ui; white-space:pre-wrap; }
+.ima-asset-preview { box-sizing:border-box; width:200px; height:110px; flex:0 0 110px; margin-left:0; object-fit:contain;
   border:1px solid #55575a; background:#080808; display:block; }
 .ima-asset-note { position:absolute; left:10px; bottom:10px; padding:5px 10px; background:#000b;
   color:#ddd; font:10px system-ui; }
@@ -90,10 +90,10 @@ const CSS = `
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: `
-.ima-assets{height:auto;min-height:300px}.ima-assets-title{gap:10px}.ima-assets-grid{grid-template-columns:repeat(auto-fill,240px);gap:20px;width:100%}
-.ima-asset{width:240px;height:auto;min-height:250px;gap:6px}.ima-asset input,.ima-asset select{min-width:0;background:#222;color:#ddd;border:1px solid #555}
-.ima-asset-head,.ima-controls{display:flex;flex-wrap:wrap;gap:4px}.ima-asset-head input{width:140px}.ima-controls button{font:10px system-ui;background:#292929;color:#ddd;border:1px solid #555;cursor:pointer}
-.ima-asset-prompt{resize:none;overflow:hidden;white-space:pre-wrap;flex-basis:auto;min-height:42px}.ima-asset-preview{flex-shrink:0}.ima-field-status{font:10px system-ui;color:#c99;max-width:250px;overflow-wrap:anywhere}
+.ima-assets{height:auto;min-height:200px}.ima-assets-title{gap:8px}.ima-assets-grid{grid-template-columns:repeat(auto-fill,200px);gap:10px;width:100%}
+.ima-asset{width:200px;height:auto;min-height:200px;gap:4px}.ima-asset input,.ima-asset select{min-width:0;background:#222;color:#ddd;border:1px solid #555}
+.ima-asset-head,.ima-controls{display:flex;flex-wrap:wrap;gap:3px}.ima-asset-head input{width:110px}.ima-controls button{font:10px system-ui;background:#292929;color:#ddd;border:1px solid #555;cursor:pointer}
+.ima-asset-prompt{resize:none;overflow:auto;white-space:pre-wrap;flex-basis:auto;min-height:42px}.ima-asset-preview{flex-shrink:0}.ima-field-status{font:10px system-ui;color:#c99;max-width:200px;overflow-wrap:anywhere}
 .ima-cell>.ima-controls{position:relative;z-index:4;margin-top:auto}.ima-image-cell>.ima-controls{position:absolute;bottom:40px;left:5px;right:5px}
 .ima-cell textarea{width:100%;min-height:70px;flex:none;box-sizing:border-box;background:#222;color:#ddd;font:11px system-ui;resize:none;overflow:hidden}
 .ima-cell.editing{height:auto!important;max-height:none;overflow:visible}
@@ -1004,12 +1004,12 @@ export function render(node) {
   for (let i = 0; i < rows; i++) {
     const s = scenes[i] || null;
     const rowEl = sceneRow(node, plan, s, i, counts);
-    const ownH = up10(Math.max(GRID_CELL_H, rowEl.offsetHeight));
-    const rowH = up10(Math.max(ownH, shared?.[i] || 0));
+    const ownH = GRID_CELL_H;
+    const rowH = GRID_CELL_H;
     ownRowHs.push(ownH);
     rowHs.push(rowH);
     for (const card of rowEl.children) card.style.height = `${rowH}px`;
-    rowEl.style.top = `${up10(sceneTop + sceneH)}px`;
+    rowEl.style.top = `${sceneTop + sceneH}px`;
     sceneH += rowH + GRID_ROW_GAP;
   }
   const assets = sceneAssetsPanel(node, plan);

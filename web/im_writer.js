@@ -52,7 +52,7 @@ const CSS = `
 .imw-v .st { font:700 9px system-ui; color:#999; background:#333; border-radius:2px; padding:0 4px; }
 .imw-v .lk { margin-left:auto; font:11px system-ui; }
 .imw-v .rg { font:11px system-ui; padding:0 2px; }
-.imw-v .tx { flex:1; min-height:0; overflow:visible; font:12px system-ui; color:#ccc; padding:4px;
+.imw-v .tx { flex:1; min-height:0; overflow:auto; font:12px system-ui; color:#ccc; padding:4px;
   white-space:pre-wrap; word-break:break-word; outline:none; }
 .imw-v .tx:focus { border:1px solid #a78756; }
 .imw-v.sel { border:3px solid #000; }
@@ -269,7 +269,7 @@ function promptInstructions(node) {
     const input = el("textarea");
     input.placeholder = "Default rules active (type here only to override)";
     input.title = tip;
-    Object.assign(input.style, { display: "block", width: "100%", minHeight: "72px", marginTop: "4px",
+    Object.assign(input.style, { display: "block", width: "100%", minHeight: "44px", marginTop: "4px",
       boxSizing: "border-box", resize: "vertical", overflow: "auto", background: "#202020",
       color: "#e3e3e3", border: "1px solid #484848", borderRadius: "3px", padding: "6px", font: "12px/1.4 system-ui" });
     input.dataset.instruction = key;
@@ -700,21 +700,11 @@ export function render(node) {
   const scenes = plan ? plan.scenes.filter((s) => s && typeof s === "object") : [];
   const cast = plan ? (plan.cast || []).filter((c) => c && typeof c === "object") : [];
   const { iw, ih, row } = sbGeom(node);
-  // Always exactly three columns: Scene · Camera | Image Prompt | Director Prompt
+  // Always exactly three 200x200 square columns: Scene · Camera | Image Prompt | Director Prompt
   const totalCols = 3;
-  const w = Math.max(700, up10(2 * SB_MARGIN + totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP));
-  const ownRowHs = scenes.map((s, i) => {
-    const beat = String(s.beat || "");
-    const prompt = String(s.edit || "").trim() ? s.edit : imagePrompt(plan, i);
-    const pvars = (Array.isArray(s.prompt_variants) ? s.prompt_variants : []).map((v) => String(v?.text || ""));
-    const avars = (Array.isArray(s.action_variants) ? s.action_variants : []).map((v) => String(v?.text || ""));
-    return up10(Math.max(SB_CELL_H, 40 + measureCell(beat, SB_CELL_W - 14),
-      22 + measureCell(prompt, SB_CELL_W - 14),
-      ...pvars.map((text) => 22 + measureCell(text, SB_CELL_W - 12)),
-      ...avars.map((text) => 22 + measureCell(text, SB_CELL_W - 12))));
-  });
-  const shared = st.size?.sharedRowHs;
-  const rowHs = ownRowHs.map((rh, i) => up10(Math.max(rh, shared?.[i] || 0)));
+  const w = Math.max(640, up10(2 * SB_MARGIN + totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP));
+  const ownRowHs = scenes.map(() => SB_CELL_H);
+  const rowHs = scenes.map(() => SB_CELL_H);
   const rowTops = [];
   let contentH = 0;
   for (const rowH of rowHs) { rowTops.push(contentH); contentH += rowH + SB_GAP; }
