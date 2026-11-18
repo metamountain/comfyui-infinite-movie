@@ -417,13 +417,6 @@ class InfiniteMovieArtist(io.ComfyNode):
                            tooltip="From the Writer (the plan and the settings). The plan/settings inputs win when set."),
                 SETTINGS.Input("settings", optional=True, display_name="settings",
                                tooltip="Settings chain (aspect, long side). Without it the built-in defaults apply."),
-                # 218: lazy: the image edit engine chain is not executed as an input - the
-                # Artist reads the wiring from the dynprompt (image_engine.image_template_auto).
-                # Unconnected = the single non-muted Engine Image Edit Out (or the implicit engine).
-                io.Custom("INFINITE_IMAGE_ENGINE").Input("image_engine", optional=True, lazy=True,
-                                                        display_name="image_engine",
-                                                        tooltip="Engine Image Edit Out of the image edit engine to use "
-                                                                "(optional). Unconnected: the single non-muted engine."),
                 io.String.Input("plan", force_input=True, display_name="plan",
                                 tooltip="The storyboard plan as JSON (contract v1)."),
                 io.Int.Input("image_variants", default=1, min=1, max=4, optional=True,
@@ -445,11 +438,7 @@ class InfiniteMovieArtist(io.ComfyNode):
         return float("NaN")   # NaN != NaN: always run (the plan decides what is rendered)
 
     @classmethod
-    def check_lazy_status(cls, *args, **kwargs):
-        return []   # the lazy image_engine input is never awaited (read from the dynprompt)
-
-    @classmethod
-    def execute(cls, sync=None, settings=None, plan="", image_engine=None, image_variants=1):
+    def execute(cls, sync=None, settings=None, plan="", image_variants=1):
         d = _parse_plan(plan)
         if d is None and isinstance(sync, dict) and isinstance(sync.get("plan"), dict):
             d = sync["plan"]

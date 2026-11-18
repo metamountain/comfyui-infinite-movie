@@ -716,6 +716,20 @@ function undoImage(node,id,k) {
   change(node,p => { const v = itemById(p,id)?.variants?.[k]; if (v?.history?.length) { const previous = v.history.pop(); Object.assign(v,previous); } });
 }
 
+// After a render or upload succeeds, attach the asset to the refs of every scene that casts it
+// (max MAX_REFS refs per scene, no duplicates). The scene's cast membership is the source of truth
+// for which assets belong to which scene; refs only carry the image references.
+function autoAttachAssetToScenes(plan, assetId) {
+  const asset = itemById(plan, assetId);
+  if (!asset?.variants?.[pickedIndex(asset)]?.file) return;
+  for (const s of plan.scenes || []) {
+    if (!(s.cast || []).map(String).includes(String(assetId))) continue;
+    s.refs ||= [];
+    if (s.refs.length >= MAX_REFS || s.refs.includes(String(assetId))) continue;
+    s.refs.push(String(assetId));
+  }
+}
+
 function acceptCompletion(node,data) {
   const w = writerNodeOf(node), p = w && readPlan(w); if (!p || data.project_key !== p.project_key) return;
   const request = (p.pending_requests || []).find(r => r.request_id === data.request_id && r.item_id === data.item_id && r.variant_id === data.variant_id && r.source_sig === data.source_sig);
@@ -729,6 +743,7 @@ function acceptCompletion(node,data) {
     const old = it.variants[k], history = [...(old.history || [])];
     if (old.file) { const {history:_,...prior} = old; history.push(prior); }
     it.variants[k] = {...old,file:data.file,seed:data.seed,status:"done",history};
+    autoAttachAssetToScenes(p, it.id);
     it.images_stale = false; request.status = "done";
   }
   (p.artist_requests ||= []).push(request); p.pending_requests = p.pending_requests.filter(r => r !== request);
@@ -783,6 +798,7 @@ async function uploadFiles(node,files,id = null) {
       const c = itemById(current,aid); if (!c) throw new Error("Asset was removed");
       c.variants ||= []; const k = pickedIndex(c), old = c.variants[k];
       c.variants[k] = {id:`${aid}-i${k+1}`,file:d.file,seed:0,source:"upload",width:d.width,height:d.height,history:old?.file ? [...(old.history || []),{...old,history:undefined}] : []};
+      autoAttachAssetToScenes(current, aid);
       writePlan(w,current); fieldStatus(node,aid,""); refresh(node);
     } catch(e) { fieldStatus(node,aid,e.message || String(e)); refresh(node); }
   }
@@ -799,6 +815,10 @@ function sceneAssetsPanel(node,plan) {
   actionButton(head,"Add asset",() => { const w = writerNodeOf(node), p = readPlan(w); if (p) {writePlan(w,addAsset(p,"New asset","character",""));render(node);} });
   actionButton(head,"Upload images",() => chooseImages(node));
   actionButton(head,"Undo remove",() => change(node,p => {const last = p.asset_archive?.pop();if (last) p.cast.push(last);}));
+  actionButton(head,"Generate all assets",() => { const w = writerNodeOf(node), p = readPlan(w); if (!p) return;
+    const pairs = (p.cast || []).filter(c => !c.variants?.[pickedIndex(c)]?.file).map(c => [c.id, pickedIndex(c)]);
+    if (pairs.length) requestImages(node, pairs); });
+  actionButton(head,"Place in scenes",() => change(node,p => { for (const c of p.cast || []) if (c.variants?.[pickedIndex(c)]?.file) autoAttachAssetToScenes(p,c.id); }));
   head.appendChild(statusElement(node,"assets")); panel.append(head,grid); fileDrop(node,panel);
   for (const c of plan?.cast || []) {
     const card = el("div","ima-asset"); card.dataset.asset = c.id;
@@ -812,6 +832,8 @@ function sceneAssetsPanel(node,plan) {
     const textButtons = el("div","ima-controls"); actionButton(textButtons,"Prompt",() => regenerateText(node,c.id)); actionButton(textButtons,"Regenerate",() => regenerateText(node,c.id));
     card.append(prompt,textButtons,statusElement(node,`${c.id}:look:0`));
     const url = variantUrl(plan,c,pickedIndex(c)),image=imageField(`${c.id}:i${pickedIndex(c)+1}`,url,"ima-asset-preview",c.name || c.id);
+    image.ondblclick = (e) => { e.stopPropagation(); chooseImages(node, c.id); };
+    image.title = `${c.name || c.id} (double-click to load image)`;
     if (url) {
       image.draggable=true;image.ondragstart=e => {e.dataTransfer.setData("application/x-im-asset",JSON.stringify({id:c.id}));e.dataTransfer.effectAllowed="copy";};
     }
@@ -828,7 +850,21 @@ function sceneAssetsPanel(node,plan) {
     const failed=(plan.artist_requests || []).findLast?.(r=>r.item_id===c.id && r.status!=="done");
     if(pending)buttons.appendChild(el('span','ima-field-status',pending.status || 'pending'));
     else if(failed){buttons.appendChild(el('span','ima-field-status',failed.error || failed.status));actionButton(buttons,'Retry',()=>requestImages(node,[[c.id,pickedIndex(c)]],failed.op));}
-    card.append(buttons,statusElement(node,c.id)); grid.appendChild(card);
+    // 1-click scene assignment: toggle the asset in refs (max 4) and cast of a scene, or all scenes.
+    const sceneRow = el("div","ima-controls"); sceneRow.appendChild(el("span",null,"Scenes:"));
+    const toggleInScenes = sceneIds => change(node,p => {
+      for (const sid of sceneIds) {
+        const s = itemById(p,sid); if (!s) continue;
+        if ((s.refs || []).includes(c.id)) { s.refs = s.refs.filter(id => id !== c.id); s.cast = (s.cast || []).filter(id => id !== c.id); }
+        else if ((s.refs || []).length < MAX_REFS) { s.refs = [...(s.refs || []),c.id]; s.cast = [...(s.cast || []),c.id]; }
+      }
+    });
+    for (const [i,s] of (plan?.scenes || []).entries()) {
+      const b = actionButton(sceneRow,`#${i+1}`,() => toggleInScenes([s.id]));
+      if ((s.refs || []).includes(c.id)) b.style.cssText = "background:#4a4a4a;border-color:#aaa;color:#fff;font-weight:700;";
+    }
+    actionButton(sceneRow,"All",() => toggleInScenes((plan?.scenes || []).map(s => s.id)));
+    card.append(sceneRow,buttons,statusElement(node,c.id)); grid.appendChild(card);
   }
   return panel;
 }
@@ -840,9 +876,19 @@ function referenceCell(node,plan,scene,sceneIndex) {
   else {
     const grid=el("div","ima-reference-grid");
     for(const [k,id] of refs.entries()) {
-      const asset=itemById(plan,id), span=el("span"), img=el("img");img.src=variantUrl(plan,asset,pickedIndex(asset));img.alt=`${k+1}. ${asset?.name || id}`;span.title=img.alt;span.tabIndex=0;
+      const asset=itemById(plan,id), span=el("span"), img=el("img");img.src=variantUrl(plan,asset,pickedIndex(asset));img.alt=`${k+1}. ${asset?.name || id}`;span.title=k===0 ? `${img.alt} (#1 primary / composition)` : `${img.alt} (click or drag to swap with #1)`;span.tabIndex=0;
+      const badge=el("b",null,String(k+1));badge.style.cssText=`position:absolute;left:2px;top:2px;padding:0 4px;font:700 10px/14px system-ui;border-radius:2px;background:${k===0?"#a78756":"#000b"};color:${k===0?"#000":"#ddd"};pointer-events:none;`;
       span.draggable=true;span.ondragstart=e=>{e.dataTransfer.setData("application/x-im-asset",JSON.stringify({id,from:scene.id}));e.dataTransfer.effectAllowed="move";};
-      actionButton(span,"×",() => change(node,p => {const s=itemById(p,scene.id);(s.ref_undo ||= []).push([...s.refs]);s.refs=s.refs.filter(r=>r!==id);}));span.prepend(img);grid.appendChild(span);
+      span.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-im-asset")){e.preventDefault();e.stopPropagation();}};
+      span.ondrop=e=>{
+        if(!e.dataTransfer.types.includes("application/x-im-asset"))return;
+        let data;try{data=JSON.parse(e.dataTransfer.getData("application/x-im-asset"));}catch{return;}
+        if(data.from!==scene.id||data.id===id)return;
+        e.preventDefault();e.stopPropagation();
+        change(node,p=>{const s=itemById(p,scene.id),a=s.refs.indexOf(data.id),b=s.refs.indexOf(id);if(a>=0&&b>=0){(s.ref_undo ||= []).push([...s.refs]);[s.refs[a],s.refs[b]]=[s.refs[b],s.refs[a]];}});
+      };
+      if(k>0){img.style.cursor="pointer";img.onclick=e=>{e.stopPropagation();change(node,p=>{const s=itemById(p,scene.id),idx=s.refs.indexOf(id);if(idx>0){(s.ref_undo ||= []).push([...s.refs]);[s.refs[0],s.refs[idx]]=[s.refs[idx],s.refs[0]];}});};}
+      actionButton(span,"×",() => change(node,p => {const s=itemById(p,scene.id);(s.ref_undo ||= []).push([...s.refs]);s.refs=s.refs.filter(r=>r!==id);}));span.prepend(img,badge);grid.appendChild(span);
     }
     card.appendChild(grid);
   }

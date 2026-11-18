@@ -2,12 +2,12 @@
 // as a board: toolbar (scene count -/value/+ 1-12 + "✎ Write scenes"/"↻ Regenerate scenes" = stages
 // beats -> fields + "✎ Image prompts" = the image_prompts stage of every scene + "✎ Director prompts"
 // = the action_prompts stage of every scene incl. the last), a cast bar (name: look per figure + ↻ per
-// figure), and one row per scene: number tile (the Artist image of the picked variant, else gray) +
-// prompt box of the SAME height (shot select + ↻ rewrite, the beat, the editable image prompt) + the
-// text drafts A-D (click = pick via the writer route, the picked one from scene.draft_pick) + the image
-// prompt variants (text edit, lock, stale, per-variant ↻ regenerate via variant_id, click head = pick:
-// prompt_pick, the text becomes edit) + the Director/action variants (same controls, action_pick, the
-// text becomes transition). The plan is JSON in the widget `plan` (contract v1 + the 213 state fields);
+// figure), and one row per scene with always three fixed columns: "Scene · Camera" (the shot select +
+// ↻ rewrite + the editable beat), "Image Prompt" (the image_prompt variant box: text edit, lock, stale,
+// per-variant ↻ regenerate via variant_id, click head = pick prompt_pick, the text becomes edit - else an
+// editable box on scene.edit) and "Director Prompt" (the same controls for action_prompt, action_pick,
+// the text becomes transition - else an editable box on scene.transition). The plan is JSON in the widget
+// `plan` (contract v1 + the 213 state fields);
 // every mutation goes through the P1 helpers (im_storyboard_state.js, mirrors storyboard_plan.py):
 // scene count via setSceneCount (archive/restore, stable ids), picks via setVariantPick (clears the
 // dormant archived pick), answers only via mergeResponse/mergeSceneResponse correlated with BOTH the
@@ -73,10 +73,10 @@ const CSS = `
   border-bottom:1px solid #383838; }
 .imw-hdr > div { position:absolute; top:0; height:${SB_HDR_H}px; line-height:${SB_HDR_H}px;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px; box-sizing:border-box; }
-.imw-sc { position:absolute; background:#1b1b1b; border:1px solid #444; border-radius:3px; display:flex;
+.imw-sc { position:absolute; background:#141414; border:1px solid #303030; border-radius:3px; display:flex;
   flex-direction:column; padding:6px; box-sizing:border-box; gap:6px; overflow:hidden; }
-.imw-sc .hd { height:22px; flex:none; display:flex; align-items:center; gap:6px; font:700 12px system-ui; color:#ddd; }
-.imw-sc .beat { flex:1; min-height:0; overflow:auto; font:12px/1.35 system-ui; color:#ccc;
+.imw-sc .hd { height:22px; flex:none; display:flex; align-items:center; gap:6px; font:700 12px system-ui; color:#9e9e9e; }
+.imw-sc .beat { flex:1; min-height:0; overflow:auto; font:12px/1.35 system-ui; color:#808080;
   white-space:pre-wrap; word-break:break-word; }
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
@@ -239,7 +239,7 @@ function promptInstructions(node) {
   panel.style.cssText = "margin:16px 0 0;padding:10px;background:#171717;border:1px solid #383838;border-radius:4px;";
   const head = el("div", null);
   head.style.cssText = "display:flex;align-items:center;gap:10px;margin-bottom:8px;";
-  const heading = el("span", null, "Prompt Instructions");
+  const heading = el("span", null, "LLM Rules (Optional Override)");
   heading.style.cssText = "font:700 12px system-ui;color:#f0f0f0;";
   heading.title = "Optional custom LLM instructions for this Writer. Leave empty to use the built-in defaults.";
   const restore = el("button", null, "↺ Restore defaults");
@@ -256,17 +256,17 @@ function promptInstructions(node) {
   head.append(heading, restore);
   panel.appendChild(head);
   const meta = [
-    ["scene_instructions", "Scene instructions",
-     "Custom LLM system instructions for scene planning (beats & fields). Empty = built-in Storyboard instructions."],
-    ["prompt_instructions", "Image and Director prompt instructions",
-     "Custom LLM system instructions for Image & Director/motion prompts. Empty = built-in prompt rules."],
+    ["scene_instructions", "Scene Breakdown Rules -> affects Column 1 (Scene · Camera)",
+     "Custom LLM instructions for splitting the story into scenes & camera fields (Column 1: Scene · Camera). Leave empty for default rules."],
+    ["prompt_instructions", "Prompt Rules -> affects Columns 2 & 3 (Image Prompt & Director Prompt)",
+     "Custom LLM instructions for Column 2 (Image Prompt) and Column 3 (Director Prompt). Leave empty for default rules."],
   ];
   for (const [key, title, tip] of meta) {
     const label = el("label", null, title);
     label.title = tip;
     Object.assign(label.style, { display: "block", marginTop: "8px", font: "600 11px system-ui", color: "#bbb" });
     const input = el("textarea", "imsb-p");
-    input.placeholder = "Use built-in instructions";
+    input.placeholder = "Default rules active (type here only to override)";
     input.title = tip;
     Object.assign(input.style, { display: "block", width: "100%", minHeight: "72px", marginTop: "4px",
       boxSizing: "border-box", resize: "vertical", overflow: "auto", background: "#202020",
@@ -623,16 +623,28 @@ function sceneRow(node, plan, s, i) {
   re.onclick = (e) => { e.stopPropagation(); rewriteScene(node, s, i); };
   scHd.append(sel, re);
   scCell.appendChild(scHd);
-  const beatEl = el("div", "beat", String(s.beat || "(empty beat)"));
+  const beatEl = el("div", "beat", String(s.beat || ""));
+  beatEl.contentEditable = "true";
+  beatEl.onkeydown = (e) => e.stopPropagation();
+  beatEl.onblur = () => {
+    const p = readPlan(node);
+    const sc = p?.scenes?.find((x) => String(x.id) === s.id);
+    if (!sc) return;
+    const v = beatEl.innerText.replace(/\n+$/, "");
+    if (v !== String(sc.beat || "")) { sc.beat = v; bumpLocal(p); writePlan(node, p); }
+  };
   scCell.appendChild(beatEl);
   st.board.appendChild(scCell);
 
-  // Drafts A-D (only shown when > 1 draft exists)
-  const drafts = Array.isArray(s.drafts) ? s.drafts.filter((d) => d && typeof d === "object") : [];
+  // Columns 2-3: always "Image Prompt" + "Director Prompt" - the first variant box of each kind, else
+  // an editable box (scene.edit / scene.transition).
   const pvars = Array.isArray(s.prompt_variants) ? s.prompt_variants.filter((v) => v && typeof v === "object") : [];
-  let off = SB_CELL_W + SB_GAP;
-  // Show standalone Scene Prompt only when there are no Image Prompt variants yet (avoids duplicate prompt boxes)
-  if (!pvars.length) {
+  const avars = Array.isArray(s.action_variants) ? s.action_variants.filter((v) => v && typeof v === "object") : [];
+  const off = SB_CELL_W + SB_GAP;
+  const off2 = 2 * (SB_CELL_W + SB_GAP);
+  if (pvars.length) {
+    st.board.appendChild(variantBox(node, plan, s, i, "image_prompt", 0, pvars[0], off, top, rowH, i + 1));
+  } else {
     const box = el("div", "imsb-p");
     box.dataset.sid = s.id;
     box.style.cssText = `left:${off}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px`;
@@ -651,35 +663,29 @@ function sceneRow(node, plan, s, i) {
     };
     box.appendChild(ed);
     st.board.appendChild(box);
-    off += SB_CELL_W + SB_GAP;
   }
-  if (drafts.length > 1) {
-    let dpick = parseInt(s.draft_pick, 10);
-    if (!Number.isInteger(dpick) || dpick < 0 || dpick >= drafts.length) dpick = Math.max(0, drafts.length - 1);
-    drafts.forEach((d, k) => {
-      const db = el("div", "imw-d");
-      if (k === dpick) db.classList.add("sel");
-      db.dataset.sid = s.id;
-      db.dataset.draft = String(k);
-      db.style.cssText = `left:${off}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px`;
-      db.title = `Draft ${"ABCD"[k]} - click to restore it (draft_pick ${k})`;
-      db.appendChild(el("div", "hd", "ABCD"[k]));
-      db.appendChild(el("div", "tx", String(d.edit || "").trim() || String(d.beat || "").trim() || ""));
-      db.onclick = () => pickDraft(node, s.id, k);
-      st.board.appendChild(db);
-      off += SB_CELL_W + SB_GAP;
-    });
+  if (avars.length) {
+    st.board.appendChild(variantBox(node, plan, s, i, "action", 0, avars[0], off2, top, rowH, i + 1));
+  } else {
+    const box = el("div", "imsb-p");
+    box.dataset.sid = s.id;
+    box.style.cssText = `left:${off2}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px`;
+    const ed = document.createElement("div");
+    ed.contentEditable = "true";
+    ed.style.cssText = "flex:1;min-height:0;overflow:visible;background:#1b1b1b;color:#ddd;border:1px solid #444;border-radius:3px;" +
+      "font:12px system-ui;padding:4px;white-space:pre-wrap;word-break:break-word;outline:none;";
+    ed.textContent = String(s.transition || "");
+    ed.onkeydown = (e) => e.stopPropagation();
+    ed.onblur = () => {
+      const p = readPlan(node);
+      const sc = p?.scenes?.find((x) => String(x.id) === s.id);
+      if (!sc) return;
+      const v = ed.innerText.replace(/\n+$/, "");
+      if (v !== String(sc.transition || "")) { sc.transition = v; bumpLocal(p); writePlan(node, p); }
+    };
+    box.appendChild(ed);
+    st.board.appendChild(box);
   }
-  // Image prompt variants
-  pvars.forEach((v, k) => {
-    st.board.appendChild(variantBox(node, plan, s, i, "image_prompt", k, v, off + k * (SB_CELL_W + SB_GAP), top, rowH, i + 1));
-  });
-  off += pvars.length * (SB_CELL_W + SB_GAP);
-  // Director/action variants
-  const avars = Array.isArray(s.action_variants) ? s.action_variants.filter((v) => v && typeof v === "object") : [];
-  avars.forEach((v, k) => {
-    st.board.appendChild(variantBox(node, plan, s, i, "action", k, v, off + k * (SB_CELL_W + SB_GAP), top, rowH, i + 1));
-  });
 }
 
 export function render(node) {
@@ -693,24 +699,16 @@ export function render(node) {
   const scenes = plan ? plan.scenes.filter((s) => s && typeof s === "object") : [];
   const cast = plan ? (plan.cast || []).filter((c) => c && typeof c === "object") : [];
   const { iw, ih, row } = sbGeom(node);
-  const nDrafts = scenes.reduce((m, s) => {
-    const len = Array.isArray(s.drafts) ? s.drafts.length : 0;
-    return len > 1 ? Math.max(m, len) : m;
-  }, 0);
-  const nPvars = scenes.reduce((m, s) => Math.max(m, Array.isArray(s.prompt_variants) ? s.prompt_variants.length : 0), 0);
-  const nAvars = scenes.reduce((m, s) => Math.max(m, Array.isArray(s.action_variants) ? s.action_variants.length : 0), 0);
-  const hasScenePrompt = !nPvars ? 1 : 0;
-  const totalCols = 1 + hasScenePrompt + nDrafts + nPvars + nAvars;
-  const w = Math.max(700, up10(2 * SB_MARGIN + totalCols * SB_CELL_W + Math.max(0, totalCols - 1) * SB_GAP));
+  // Always exactly three columns: Scene · Camera | Image Prompt | Director Prompt
+  const totalCols = 3;
+  const w = Math.max(700, up10(2 * SB_MARGIN + totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP));
   const ownRowHs = scenes.map((s, i) => {
     const beat = String(s.beat || "");
     const prompt = String(s.edit || "").trim() ? s.edit : imagePrompt(plan, i);
-    const drafts = (Array.isArray(s.drafts) && s.drafts.length > 1 ? s.drafts : []).map((d) => String(d?.edit || d?.beat || ""));
     const pvars = (Array.isArray(s.prompt_variants) ? s.prompt_variants : []).map((v) => String(v?.text || ""));
     const avars = (Array.isArray(s.action_variants) ? s.action_variants : []).map((v) => String(v?.text || ""));
     return up100(Math.max(SB_CELL_H, 40 + measureCell(beat, SB_CELL_W - 14),
       22 + measureCell(prompt, SB_CELL_W - 14),
-      ...drafts.map((text) => 22 + measureCell(text, SB_CELL_W - 12)),
       ...pvars.map((text) => 22 + measureCell(text, SB_CELL_W - 12)),
       ...avars.map((text) => 22 + measureCell(text, SB_CELL_W - 12))));
   });
@@ -745,11 +743,7 @@ export function render(node) {
   // Column headers right above Scene 1
   const hdr = el("div", "imw-hdr");
   hdr.style.width = `${w - 2 * SB_MARGIN}px`;
-  const colTitles = ["Scene · Beat"];
-  if (hasScenePrompt) colTitles.push("Scene Prompt");
-  for (let k = 0; k < nDrafts; k++) colTitles.push(`Draft ${"ABCD"[k] || k + 1}`);
-  for (let k = 0; k < nPvars; k++) colTitles.push(nPvars > 1 ? `Image Prompt ${k + 1}` : "Image Prompt");
-  for (let k = 0; k < nAvars; k++) colTitles.push(nAvars > 1 ? `Director Prompt ${k + 1}` : "Director Prompt");
+  const colTitles = ["Scene · Camera", "Image Prompt", "Director Prompt"];
   colTitles.forEach((title, idx) => {
     const col = el("div", null, title);
     col.style.left = `${idx * (SB_CELL_W + SB_GAP)}px`;
@@ -859,7 +853,7 @@ function addWriter(node) {
   tb.append(cnt, bWrite, bImg, bDir, bLayout, pbar);
   const board = el("div", "imsb-bd");
   const instructions = promptInstructions(node);
-  root.append(tb, storyPanel.root, instructions, board);
+  root.append(tb, storyPanel.root, board, instructions);
   const st = node._imw = { root, board, pbar, cntNum: num, cntLess: less, cntMore: more, bWrite, storyPanel, instructions,
                            size: null, sig: "", w: 0, busy: false, phase: "", error: null, panelH: 0 };
   node._imwRender = () => render(node);

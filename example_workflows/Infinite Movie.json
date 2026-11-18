@@ -31,7 +31,7 @@
           "name": "engine",
           "shape": 7,
           "type": "STRING",
-          "link": 2186
+          "link": null
         },
         {
           "localized_name": "images",
@@ -1421,9 +1421,7 @@
           "localized_name": "engine",
           "name": "engine",
           "type": "STRING",
-          "links": [
-            2186
-          ]
+          "links": []
         }
       ],
       "properties": {
@@ -3202,14 +3200,6 @@
       9,
       1,
       "IM_STORY_PROMPTS"
-    ],
-    [
-      2186,
-      94,
-      0,
-      4,
-      1,
-      "STRING"
     ]
   ],
   "floatingLinks": null,

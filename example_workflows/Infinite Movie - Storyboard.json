@@ -318,12 +318,6 @@
           "link": null
         },
         {
-          "name": "image_engine",
-          "type": "INFINITE_IMAGE_ENGINE",
-          "shape": 7,
-          "link": 42
-        },
-        {
           "name": "image_variants",
           "type": "INT",
           "widget": {
@@ -620,7 +614,7 @@
           "widget": {
             "name": "text"
           },
-          "link": 29
+          "link": null
         }
       ],
       "outputs": [
@@ -949,49 +943,49 @@
           "name": "images.image1",
           "type": "IMAGE",
           "shape": 7,
-          "link": 33
+          "link": null
         },
         {
           "name": "images.image2",
           "type": "IMAGE",
           "shape": 7,
-          "link": 34
+          "link": null
         },
         {
           "name": "images.image3",
           "type": "IMAGE",
           "shape": 7,
-          "link": 35
+          "link": null
         },
         {
           "name": "images.image4",
           "type": "IMAGE",
           "shape": 7,
-          "link": 36
+          "link": null
         },
         {
           "name": "images.image5",
           "type": "IMAGE",
           "shape": 7,
-          "link": 37
+          "link": null
         },
         {
           "name": "images.image6",
           "type": "IMAGE",
           "shape": 7,
-          "link": 38
+          "link": null
         },
         {
           "name": "images.image7",
           "type": "IMAGE",
           "shape": 7,
-          "link": 39
+          "link": null
         },
         {
           "name": "images.image8",
           "type": "IMAGE",
           "shape": 7,
-          "link": 40
+          "link": null
         }
       ],
       "outputs": [
@@ -1069,7 +1063,7 @@
           "widget": {
             "name": "width"
           },
-          "link": 31
+          "link": null
         },
         {
           "localized_name": "height",
@@ -1078,7 +1072,7 @@
           "widget": {
             "name": "height"
           },
-          "link": 32
+          "link": null
         },
         {
           "localized_name": "batch_size",
@@ -1177,7 +1171,7 @@
           "widget": {
             "name": "seed"
           },
-          "link": 30
+          "link": null
         },
         {
           "localized_name": "steps",
@@ -1440,148 +1434,6 @@
       },
       "color": "#432",
       "bgcolor": "#653"
-    },
-    {
-      "id": 22,
-      "type": "InfiniteImageEditEngineIn",
-      "pos": [
-        840,
-        1040
-      ],
-      "size": [
-        220,
-        280
-      ],
-      "flags": {},
-      "order": 12,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "prompt",
-          "type": "STRING",
-          "links": [
-            29
-          ]
-        },
-        {
-          "name": "seed",
-          "type": "INT",
-          "links": [
-            30
-          ]
-        },
-        {
-          "name": "width",
-          "type": "INT",
-          "links": [
-            31
-          ]
-        },
-        {
-          "name": "height",
-          "type": "INT",
-          "links": [
-            32
-          ]
-        },
-        {
-          "name": "ref1",
-          "type": "IMAGE",
-          "links": [
-            33
-          ]
-        },
-        {
-          "name": "ref2",
-          "type": "IMAGE",
-          "links": [
-            34
-          ]
-        },
-        {
-          "name": "ref3",
-          "type": "IMAGE",
-          "links": [
-            35
-          ]
-        },
-        {
-          "name": "ref4",
-          "type": "IMAGE",
-          "links": [
-            36
-          ]
-        },
-        {
-          "name": "ref5",
-          "type": "IMAGE",
-          "links": [
-            37
-          ]
-        },
-        {
-          "name": "ref6",
-          "type": "IMAGE",
-          "links": [
-            38
-          ]
-        },
-        {
-          "name": "ref7",
-          "type": "IMAGE",
-          "links": [
-            39
-          ]
-        },
-        {
-          "name": "ref8",
-          "type": "IMAGE",
-          "links": [
-            40
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "InfiniteImageEditEngineIn"
-      },
-      "widgets_values": []
-    },
-    {
-      "id": 23,
-      "type": "InfiniteImageEditEngineOut",
-      "pos": [
-        2500,
-        1040
-      ],
-      "size": [
-        220,
-        60
-      ],
-      "flags": {},
-      "order": 13,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "images",
-          "type": "IMAGE",
-          "shape": 7,
-          "link": 41
-        }
-      ],
-      "outputs": [
-        {
-          "name": "image_engine",
-          "type": "INFINITE_IMAGE_ENGINE",
-          "links": [
-            42
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "InfiniteImageEditEngineOut"
-      },
-      "widgets_values": []
     }
   ],
   "links": [
@@ -1704,118 +1556,6 @@
       12,
       2,
       "VAE"
-    ],
-    [
-      29,
-      22,
-      0,
-      9,
-      1,
-      "STRING"
-    ],
-    [
-      30,
-      22,
-      1,
-      14,
-      4,
-      "INT"
-    ],
-    [
-      31,
-      22,
-      2,
-      13,
-      0,
-      "INT"
-    ],
-    [
-      32,
-      22,
-      3,
-      13,
-      1,
-      "INT"
-    ],
-    [
-      33,
-      22,
-      4,
-      12,
-      5,
-      "IMAGE"
-    ],
-    [
-      34,
-      22,
-      5,
-      12,
-      6,
-      "IMAGE"
-    ],
-    [
-      35,
-      22,
-      6,
-      12,
-      7,
-      "IMAGE"
-    ],
-    [
-      36,
-      22,
-      7,
-      12,
-      8,
-      "IMAGE"
-    ],
-    [
-      37,
-      22,
-      8,
-      12,
-      9,
-      "IMAGE"
-    ],
-    [
-      38,
-      22,
-      9,
-      12,
-      10,
-      "IMAGE"
-    ],
-    [
-      39,
-      22,
-      10,
-      12,
-      11,
-      "IMAGE"
-    ],
-    [
-      40,
-      22,
-      11,
-      12,
-      12,
-      "IMAGE"
-    ],
-    [
-      41,
-      15,
-      0,
-      23,
-      0,
-      "IMAGE"
-    ],
-    [
-      42,
-      23,
-      0,
-      3,
-      3,
-      "INFINITE_IMAGE_ENGINE"
     ]
   ],
   "floatingLinks": null,

@@ -171,7 +171,7 @@ class InfiniteImageEditEngineOut(io.ComfyNode):
         return io.NodeOutput({})
 
 
-IMAGE_ENGINE_NODE_LIST = [InfiniteImageEditEngineIn, InfiniteImageEditEngineOut]
+IMAGE_ENGINE_NODE_LIST = []
 
 # ReferenceMultiLatent autogrow instance keys (comfy_extras/nodes_edit_model.py):
 # the prompt key is "images.image<N>"; the core node sorts the instances by the

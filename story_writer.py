@@ -292,8 +292,11 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
     (case-insensitive) is updated in place (its id, origin, accepted, image records, refs and
     pick stay); the unmatched answer rows become new auto entries (origin auto, accepted False,
     empty refs - no scene ref is ever assigned automatically); the existing entries the answer
-    does not name are kept. The scene cast lists are updated from the answer (only ids that
-    exist after the merge). only='c2' -> only that entry is rewritten (id and scene
+    does not name are kept. The existing manual/accepted/variant assets are listed in the prompt
+    (id, name, kind) so the answer reuses their exact ids; the answer rows are mapped through a
+    row_ids table pre-seeded with the existing ids and names. The scene cast lists are updated
+    from the answer (only ids that exist after the merge) and the scene refs ids are kept in
+    the scene cast lists. only='c2' -> only that entry is rewritten (id and scene
     assignments stay). Bumps the revision. Returns a NEW plan."""
     ask = ask or _default_ask
     scenes = _scenes(plan)
@@ -328,7 +331,16 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
     schema = ('{"cast": [{"id": "c1", "name": "<short label>", "kind": "<character, object or place>", '
               '"look": "<fixed visual description>"}], '
               + ", ".join(f'"scene_{k + 1}": ["c1"]' for k in range(n)) + "}")
-    raw = ask(cfg, f"Story: {plan.get('story') or ''}\nScenes:\n{_beats_lines(plan)}\nJSON:",
+    existing_assets = [c for c in (plan.get("cast") or []) if isinstance(c, dict)
+                       and (str(c.get("origin") or "auto") == "manual" or c.get("accepted")
+                            or c.get("variants"))]
+    prompt = f"Story: {plan.get('story') or ''}\nScenes:\n{_beats_lines(plan)}\n"
+    if existing_assets:
+        prompt += ("Existing assets (reuse their exact id and name in cast and scene_1..scene_N "
+                   "when they appear):\n"
+                   + "\n".join(f"- {c.get('id')}: {c.get('name')} ({c.get('kind') or 'character'})"
+                               for c in existing_assets) + "\n")
+    raw = ask(cfg, prompt + "JSON:",
               None, _system(CAST_SYSTEM.replace("{schema}", schema), "flux"), 400 + 150 * n)
     d = _parse_json(raw)
     cast = [c for c in (out.get("cast") or []) if isinstance(c, dict)]
@@ -337,6 +349,11 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
         by_name.setdefault(str(c.get("name") or "").strip().lower(), c)
     out["cast"] = cast
     row_ids = {}
+    for c in cast:
+        cid_e = str(c.get("id") or "").strip()
+        cname = str(c.get("name") or "").strip()
+        if cid_e: row_ids[cid_e] = cid_e
+        if cname: row_ids[cname] = cid_e
     for i, row in enumerate(d.get("cast") or []):
         if not isinstance(row, dict):
             continue
@@ -349,7 +366,8 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
         if match is not None:
             row_ids[response_id] = str(match.get("id") or "")
             row_ids[name] = str(match.get("id") or "")
-        if match is not None and (str(match.get("origin") or "auto") == "manual" or match.get("accepted")):
+        if match is not None and (str(match.get("origin") or "auto") == "manual"
+                                  or match.get("accepted") or match.get("variants")):
             continue   # protected: the entry is kept as-is, the answer row is ignored
         if match is not None:
             protected_fields = match.get("manual_fields") or []
@@ -376,7 +394,8 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
         if not isinstance(row, list):
             row = []
         mapped = [row_ids.get(str(x), str(x)) for x in row]
-        out["scenes"][k]["cast"] = list(dict.fromkeys(x for x in mapped if x in ids))
+        ref_keep = [str(r) for r in (out["scenes"][k].get("refs") or []) if str(r) in ids]
+        out["scenes"][k]["cast"] = list(dict.fromkeys([*(x for x in mapped if x in ids), *ref_keep]))
     storyboard_plan.bump_revision(out)
     return out
 
@@ -393,8 +412,10 @@ def write_fields(cfg: dict, plan: dict, k, ask=None) -> dict:
     if not (0 <= k < len(scenes)):
         raise ValueError(f"scene {k} does not exist (the plan has {len(scenes)} scenes)")
     cast = [c for c in (plan.get("cast") or [])
-            if isinstance(c, dict) and str(c.get("look") or "").strip()]
-    cast_lines = "\n".join(f"{c.get('name') or '?'}: {c.get('look') or ''}".rstrip() for c in cast)
+            if isinstance(c, dict)
+            and (str(c.get("look") or "").strip() or str(c.get("name") or "").strip())]
+    cast_lines = "\n".join(f"{c.get('name') or '?'}: {str(c.get('look') or '').strip() or '(reference image)'}"
+                           for c in cast)
     neigh = [f"Scene {j + 1} (neighbour): {scenes[j].get('beat') or '(empty)'}"
              for j in (k - 1, k + 1) if 0 <= j < len(scenes)]
     schema = ('{"subject": "...", "object": "...", "action": "...", "foreground": "...", '
