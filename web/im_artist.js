@@ -957,7 +957,8 @@ function signature(node) {
   const w = writerNodeOf(node);
   const link = (n, k) => n?.inputs?.find((i) => i.name === k)?.link;
   const variants = imWidget(node, "image_variants")?.value ?? "";
-  return [imWidget(w, "plan")?.value, sbSig(node), variants, link(node, "plan"), link(node, "sync")].join("|");
+  const ah = node._ima?.assetsEl?.offsetHeight || 0;
+  return [imWidget(w, "plan")?.value, sbSig(node), variants, link(node, "plan"), link(node, "sync"), ah].join("|");
 }
 
 export function render(node) {
@@ -1008,11 +1009,12 @@ export function render(node) {
     sceneH += rowH + GRID_ROW_GAP;
   }
   const assets = sceneAssetsPanel(node, plan);
+  st.assetsEl = assets;
   st.board.appendChild(assets);
   assets.querySelectorAll("textarea").forEach(sizeTextField);
   const assetsTop = up10(sceneTop + sceneH);
   assets.style.top = `${assetsTop}px`;
-  const assetsH = up10(assets.offsetHeight);
+  const assetsH = up10(Math.max((plan?.cast?.length ? 340 : 0), assets.offsetHeight));
   const h = up10(assetsTop + assetsH);
   st.size = { iw, ih, row, castOff, w: wpx, h, ownRowHs, rowHs, domH: up10(SB_TOOLBAR_H + h + 24) };
   // RENDER n: the variants with an empty file (cast + scenes)

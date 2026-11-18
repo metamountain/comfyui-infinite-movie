@@ -265,7 +265,7 @@ function promptInstructions(node) {
     const label = el("label", null, title);
     label.title = tip;
     Object.assign(label.style, { display: "block", marginTop: "8px", font: "600 11px system-ui", color: "#bbb" });
-    const input = el("textarea", "imsb-p");
+    const input = el("textarea");
     input.placeholder = "Default rules active (type here only to override)";
     input.title = tip;
     Object.assign(input.style, { display: "block", width: "100%", minHeight: "72px", marginTop: "4px",
