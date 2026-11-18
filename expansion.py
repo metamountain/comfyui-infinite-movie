@@ -136,14 +136,14 @@ def load_template(preset: str) -> dict:
 def engine_to_template(dynprompt, director_id) -> tuple[dict, dict]:
     """Extract the engine graph from the dynprompt and return (template, cfg).
 
-    The engine graph is the chain between an InfiniteMovieEngineIn and an
-    InfiniteMovieEngineOut, either flat on the canvas or inside a subgraph
+    The engine graph is the chain between an InfiniteStoryEngineStart and an
+    InfiniteStoryEngineResult, either flat on the canvas or inside a subgraph
     (Auftrag 57e: flat chain AND subgraph prefix).
 
     Resolution of the Engine Out (Auftrag 57e, user decision 2026-11-01):
     - If the Director's `engine` input is a link in the dynprompt, EXACTLY that
       Engine Out is used (the connected one).
-    - Otherwise, the single non-muted InfiniteMovieEngineOut in the prompt is
+    - Otherwise, the single non-muted InfiniteStoryEngineResult in the prompt is
       used (muted nodes, mode=2, are absent from the API prompt).
     - If none -> error "Add an engine group ...".
     - If several active and none connected -> error with the node IDs.
@@ -165,7 +165,7 @@ def engine_to_template(dynprompt, director_id) -> tuple[dict, dict]:
 
     # All Engine Out nodes in the prompt (muted ones are absent).
     outs = {nid: n for nid, n in dynprompt.items()
-            if n.get("class_type") == "InfiniteMovieEngineOut"}
+            if n.get("class_type") == "InfiniteStoryEngineResult"}
 
     # Resolve the connected Engine Out via the Director's `engine` input link.
     # Muted EngineOuts are absent from the dynprompt, so a link to a muted one
@@ -266,9 +266,9 @@ def _chain_to_template(chain: dict) -> dict:
                 for nid, n in chain.items()}
 
     in_id = next((nid for nid, n in template.items()
-                  if n.get("class_type") == "InfiniteMovieEngineIn"), None)
+                  if n.get("class_type") == "InfiniteStoryEngineStart"), None)
     out_id = next((nid for nid, n in template.items()
-                   if n.get("class_type") == "InfiniteMovieEngineOut"), None)
+                   if n.get("class_type") == "InfiniteStoryEngineResult"), None)
 
     # --- Engine In: replace each output with a marker / literal ---
     if in_id is not None:

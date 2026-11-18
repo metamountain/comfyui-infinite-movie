@@ -583,6 +583,8 @@ class InfiniteMovieChooser(io.ComfyNode):
                 io.String.Input("choices", advanced=True, default="",
                                 tooltip="Hidden (written by the frontend): per-transition choice, e.g. 'auto,c,auto' "
                                         "('a'-'d' overrides the automatic choice)."),
+                io.Combo.Input("variants", options=["1", "2", "3", "4"], default="1", optional=True,
+                               tooltip="Variants per shot (A, B, C, D) - synced with the Director."),
             ],
             outputs=[
                 # 116b2: Cut assembles the film itself (model: retime_nodes
@@ -610,7 +612,7 @@ class InfiniteMovieChooser(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, sync, choices=""):
+    def execute(cls, sync, choices="", variants="1"):
         if sync is None:
             raise ValueError("InfiniteMovieChooser: sync pipe required")
         # 2026-11-13: the settings travel inside sync (from the Director)

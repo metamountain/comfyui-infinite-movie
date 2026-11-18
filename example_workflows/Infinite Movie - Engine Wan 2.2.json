@@ -273,7 +273,7 @@
     },
     {
       "id": 38,
-      "type": "InfiniteMovieEngineIn",
+      "type": "InfiniteStoryEngineStart",
       "pos": [
         620.0002158630987,
         782.0
@@ -353,7 +353,7 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "InfiniteMovieEngineIn",
+        "Node name for S&R": "InfiniteStoryEngineStart",
         "ue_properties": {
           "widget_ue_connectable": {},
           "version": "7.8",
@@ -1230,7 +1230,7 @@
     },
     {
       "id": 49,
-      "type": "InfiniteMovieEngineOut",
+      "type": "InfiniteStoryEngineResult",
       "pos": [
         2900.0002158630987,
         62.0
@@ -1293,7 +1293,7 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "InfiniteMovieEngineOut",
+        "Node name for S&R": "InfiniteStoryEngineResult",
         "ue_properties": {
           "widget_ue_connectable": {},
           "version": "7.8",

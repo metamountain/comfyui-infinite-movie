@@ -7,11 +7,24 @@ cfg), so the stages are testable with a fake `ask` (no server, no GPU). Each sta
 prompt as a module constant and a parser; an unusable answer raises ValueError with the first 400
 characters of the raw answer; think blocks before the JSON are ignored (llm_nodes.parse_storyboard,
 llm_nodes.py:239). Stages: new_plan -> write_beats (LLM 1) -> write_cast (LLM 2) -> write_fields /
-write_all_fields (LLM 3) -> image_prompt (code) -> write_transition (LLM 4, vision) -> plan_text /
-check_plan. add_scene / remove_scene manage the scene list (removed ids are dropped from refs);
+write_all_fields (LLM 3) -> image_prompt (code) -> write_image_prompts (LLM 5, 192) /
+write_action_prompts (LLM 6, 192, vision - implemented in story_prompt_variants, kept here
+as thin lazy-import wrappers) -> write_transition (LLM 4, vision) -> plan_text /
+check_plan. The 192 variant stages keep the contract v1 scene fields additively
+(prompt_variants / prompt_pick, action_variants / action_pick, images_stale - see
+story_prompt_variants). add_scene / remove_scene manage the scene list (removed ids are dropped from refs);
 snapshot / pick_draft keep up to 4 drafts of the scene text fields; every only=/per-scene rewrite
 snapshots first. The LLM system prompts append the matching section of storyboard_skill.load()
-(beats -> dramaturgy, cast -> flux, fields/transition -> camera).
+(beats -> dramaturgy, cast -> flux, fields/transition -> camera). 213: the plan state helpers
+live in storyboard_plan (revision, project_key, monotonic scene/asset ids, the archives) -
+new_plan / add_scene / remove_scene delegate there; every stage mutation bumps the revision
+(storyboard_plan.bump_revision); pick_draft sets draft_pick (the draft selection is separate
+from the image pick - the picked image, files and refs are never touched); write_cast MERGES
+the LLM answer into the existing cast (the manual and the accepted entries are protected -
+never replaced or deleted, their fields never overwritten; fresh auto entries are unaccepted
+and get no scene refs); write_image_prompts / write_action_prompts (story_prompt_variants)
+take an optional variant_id (by keyword) for a targeted single-slot regeneration, and the
+picked start-image prompt is written into edit on EVERY scene (also the ones with refs).
 """
 
 from __future__ import annotations
@@ -34,16 +47,18 @@ DRAFT_KEYS = ("beat", "shot", "shot_auto", "mood", "intention", "subject", "obje
 BEATS_SYSTEM = (
     "You write the storyboard beats of a short film made of video shots. The scenes are CONSECUTIVE "
     "KEYFRAMES of ONE continuous action with a tension arc (calm build-up, the turn, the resolution) "
-    "- not independent motifs. For each scene write: beat = ONE sentence in present tense saying what "
-    "HAPPENS in that scene; shot = the camera size (wide, medium, close-up, extreme close-up). "
+    "- not independent motifs. For each scene write: beat = ONE punchy sentence in present tense saying "
+    "what HAPPENS in that scene - max 15 words, no filler; shot = the camera size (wide, medium, "
+    "close-up, extreme close-up). "
     "Answer ONLY with this JSON:\n{schema}")
 
 CAST_SYSTEM = (
     "You build the cast of a short film from its storyboard. The cast lists every character, object "
     "or place that appears in AT LEAST 2 scenes (details of a single scene are not cast). For each "
     "entry: name = a short label; look = ONE fixed visual description that stays identical in every "
-    "scene (age, build, face, hair, clothing and colors - or material and light for objects and "
-    "places). For each scene list the cast ids that appear in it. Answer ONLY with this JSON:\n{schema}")
+    "scene - max 12 words, concise visual tags only (age, build, face, hair, clothing and colors - or "
+    "material and light for objects and places). For each scene list the cast ids that appear in it. "
+    "Answer ONLY with this JSON:\n{schema}")
 
 FIELDS_SYSTEM = (
     "You write the image fields of ONE scene of a short film. The scene is one keyframe of the "
@@ -63,7 +78,6 @@ TRANSITION_SYSTEM = (
     "or the camera. Answer ONLY with this JSON:\n"
     '{"transition": "<one sentence>"}')
 
-
 def _default_ask(cfg, text, images, system, max_tokens):
     """The default ask: llm_nodes.llm_gen (llm_nodes.py:172); images=None -> text only (image_urls,
     llm_nodes.py:115). Imported lazily so this module stays importable without the node stack."""
@@ -80,23 +94,84 @@ def _system(base: str, section: str) -> str:
     return base + "\n\n" + storyboard_skill.load(section)
 
 
+def repair_json_object(text: str) -> str | None:
+    """Best-effort repair of a JSON object answer the LLM cut off or dirtied (213: the model
+    closed the array but forgot the final `}` - finish_reason stop, complete content, broken
+    syntax). Returns a parseable object string, or None when no object can be recovered:
+    - takes the text from the first `{`,
+    - scans string-aware (quotes + escapes) with a bracket stack,
+    - a balanced object that closes before the end -> that prefix (trailing chatter dropped),
+    - all strings closed but brackets still open at the end -> strip a trailing comma and
+      append the missing closers (the content is complete, only the syntax is broken),
+    - a string left open -> the content itself is cut off mid-word -> None (no fabrication;
+      the caller fails with its own clear error)."""
+    s = str(text or "")
+    start = s.find("{")
+    if start < 0:
+        return None
+    s = s[start:]
+    stack = []
+    in_str = False
+    esc = False
+    for i, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if not stack or (stack[-1] == "{" and ch != "}") or (stack[-1] == "[" and ch != "]"):
+                return None
+            stack.pop()
+            if not stack:
+                prefix = s[:i + 1]
+                head = prefix[:-1].rstrip()
+                if head.endswith(","):   # a trailing comma before the final closer is not JSON
+                    prefix = head[:-1] + ch
+                return prefix
+    if in_str:
+        return None
+    if not stack:
+        return None
+    out = s.rstrip()
+    if out.endswith(","):
+        out = out[:-1]
+    for open_ch in reversed(stack):
+        out += "}" if open_ch == "{" else "]"
+    return out
+
+
 def _parse_json(text: str) -> dict:
     """The JSON object of a raw LLM answer: think blocks and markdown fences are ignored (pattern
-    llm_nodes.parse_storyboard, llm_nodes.py:239). Unusable -> ValueError with the first 400 chars."""
+    llm_nodes.parse_storyboard, llm_nodes.py:239). A truncated or dirty answer is repaired first
+    (repair_json_object). Unusable -> ValueError with the first 400 chars."""
     text = _THINK_RE.sub("", text or "")
-    m = re.search(r"\{.*\}", text, flags=re.S)
-    if m is None:
-        # A truncated answer (cut off by max_tokens) has an opening brace but no closing one.
-        m = re.search(r"\{.*", text, flags=re.S)
-    if m is None:
+    if "{" not in text:
         raise ValueError("no JSON object in the LLM answer: " + str(text)[:400])
-    try:
-        d = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        raise ValueError("the LLM answer is not valid JSON: " + str(text)[:400]) from None
-    if not isinstance(d, dict):
-        raise ValueError("the LLM answer is not a JSON object: " + str(text)[:400])
-    return d
+    m = re.search(r"\{.*\}", text, flags=re.S)
+    if m is not None:
+        try:
+            d = json.loads(m.group(0))
+            if isinstance(d, dict):
+                return d
+        except json.JSONDecodeError:
+            pass
+    repaired = repair_json_object(text)
+    if repaired is not None:
+        try:
+            d = json.loads(repaired)
+            if isinstance(d, dict):
+                return d
+        except json.JSONDecodeError:
+            pass
+    raise ValueError("the LLM answer is not valid JSON: " + str(text)[:400])
 
 
 def _copy_plan(plan: dict) -> dict:
@@ -104,11 +179,14 @@ def _copy_plan(plan: dict) -> dict:
 
 
 def _empty_scene(sid: str) -> dict:
-    return {"id": sid, "beat": "", "shot": "", "shot_auto": True, "mood": "", "intention": "",
-            "cast": [], "subject": "", "object": "", "action": "", "foreground": "", "background": "",
-            "style": "", "camera": {k: "" for k in CAMERA_KEYS}, "state": {}, "refs": [], "edit": "",
-            "transition": "", "image": "", "image_src": "", "variants": [], "seed": 0,
-            "drafts": [], "pick": 0}
+    from . import story_prompt_variants  # lazy: the variant contract fields (192/193)
+    scene = {"id": sid, "beat": "", "shot": "", "shot_auto": True, "mood": "", "intention": "",
+             "cast": [], "subject": "", "object": "", "action": "", "foreground": "", "background": "",
+             "style": "", "camera": {k: "" for k in CAMERA_KEYS}, "state": {}, "refs": [], "edit": "",
+             "transition": "", "image": "", "image_src": "", "variants": [], "seed": 0,
+             "drafts": [], "pick": 0}
+    scene.update(story_prompt_variants.variant_scene_fields())
+    return scene
 
 
 def _scenes(plan: dict) -> list:
@@ -124,60 +202,30 @@ def _beats_lines(plan: dict, skip: int | None = None) -> str:
 
 
 def new_plan(story: str, n: int = 4, style: str = "") -> dict:
-    """Empty plan (contract v1, docs/154-plan-kompakt-fable.md): version 1, n scenes with the
-    fixed ids s1..sN (never renumbered) and empty fields (camera with all 5 keys, state {},
-    refs [], drafts [], pick 0, image/image_src empty, variants [], seed 0). n is clamped 1-12."""
-    try:
-        n = int(n)
-    except (TypeError, ValueError):
-        n = 4
-    n = max(1, min(12, n))
-    plan = {"version": 1, "story": str(story or ""), "style": str(style or ""), "n": n, "cast": []}
-    plan["scenes"] = [_empty_scene(f"s{k + 1}") for k in range(n)]
-    return plan
+    """Empty plan (contract v1 + the 213 state fields: revision 1, a stable project_key
+    independent of the title, the monotonic scene/asset sequences, empty archives): version
+    1, n scenes with the fixed ids s1..sN (never renumbered, never reused) and empty fields
+    (camera with all 5 keys, state {}, refs [], drafts [], pick 0, image/image_src empty,
+    variants [], seed 0). n is clamped 1-12. (213: delegates to storyboard_plan.new_plan.)"""
+    from . import storyboard_plan
+    return storyboard_plan.new_plan(story, n, style)
 
 
 def add_scene(plan: dict, after_id=None) -> dict:
     """Insert a new empty scene after the scene with id after_id (None = append at the end).
-    The new id is s<max+1> - removed ids are never reused. Returns a NEW plan."""
-    out = _copy_plan(plan)
-    scenes = _scenes(out)
-    nums = [int(m.group(1)) for s in scenes if isinstance(s, dict)
-            for m in [re.match(r"s(\d+)$", str(s.get("id") or ""))] if m]
-    scene = _empty_scene(f"s{max(nums, default=0) + 1}")
-    if after_id is None:
-        scenes.append(scene)
-    else:
-        idx = next((i for i, s in enumerate(scenes)
-                    if isinstance(s, dict) and str(s.get("id") or "") == str(after_id)), None)
-        if idx is None:
-            raise ValueError(f"scene id {after_id} is not in the plan")
-        scenes.insert(idx + 1, scene)
-    out["n"] = len(scenes)
-    return out
+    The new id is monotonic (s<scene_seq+1>) - removed and archived ids are never reused.
+    Returns a NEW plan. (213: delegates to storyboard_plan.add_scene.)"""
+    from . import storyboard_plan
+    return storyboard_plan.add_scene(plan, after_id)
 
 
 def remove_scene(plan: dict, scene_id) -> dict:
-    """Remove the scene with this id; the id is dropped from every other scene's refs (and
-    cast lists). Returns a NEW plan."""
-    out = _copy_plan(plan)
-    scenes = _scenes(out)
-    idx = next((i for i, s in enumerate(scenes)
-                if isinstance(s, dict) and str(s.get("id") or "") == str(scene_id)), None)
-    if idx is None:
-        raise ValueError(f"scene id {scene_id} is not in the plan")
-    del scenes[idx]
-    for s in scenes:
-        if not isinstance(s, dict):
-            continue
-        refs = s.get("refs")
-        if isinstance(refs, list):
-            s["refs"] = [r for r in refs if str(r) != str(scene_id)]
-        cast = s.get("cast")
-        if isinstance(cast, list):
-            s["cast"] = [c for c in cast if str(c) != str(scene_id)]
-    out["n"] = len(scenes)
-    return out
+    """Disable the scene with this id: it moves to the plan's scene_archive (its full
+    content and selections) and its id is dropped from every other scene's refs (and
+    cast lists); restore_scene (storyboard_plan) brings it back. Returns a NEW plan.
+    (213: delegates to storyboard_plan.remove_scene.)"""
+    from . import storyboard_plan
+    return storyboard_plan.remove_scene(plan, scene_id)
 
 
 def write_beats(cfg: dict, plan: dict, only=None, ask=None) -> dict:
@@ -210,6 +258,8 @@ def write_beats(cfg: dict, plan: dict, only=None, ask=None) -> dict:
             s["intention"] = str(row.get("intention") or "").strip()
             if s.get("shot_auto", True):
                 s["shot"] = str(row.get("shot") or "").strip()
+        from . import storyboard_plan
+        storyboard_plan.bump_revision(out)
         return out
     k = int(only)
     if not (0 <= k < n):
@@ -236,12 +286,20 @@ def write_beats(cfg: dict, plan: dict, only=None, ask=None) -> dict:
 
 def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
     """LLM 2: cast = every character/object/place in >= 2 scenes (ids c1, c2, ...), look = fixed
-    visual description; per scene the cast ids (unknown ids dropped). only='c2' -> only that entry
-    is rewritten (id and scene assignments stay). Returns a NEW plan."""
+    visual description; per scene the cast ids (unknown ids dropped). 213: the answer is MERGED
+    into the existing cast - the manual entries (origin manual) and the accepted entries are
+    never replaced or deleted and their fields are never overwritten; an entry the answer names
+    (case-insensitive) is updated in place (its id, origin, accepted, image records, refs and
+    pick stay); the unmatched answer rows become new auto entries (origin auto, accepted False,
+    empty refs - no scene ref is ever assigned automatically); the existing entries the answer
+    does not name are kept. The scene cast lists are updated from the answer (only ids that
+    exist after the merge). only='c2' -> only that entry is rewritten (id and scene
+    assignments stay). Bumps the revision. Returns a NEW plan."""
     ask = ask or _default_ask
     scenes = _scenes(plan)
     n = len(scenes)
     out = _copy_plan(plan)
+    from . import storyboard_plan
     if only is not None:
         cid = str(only)
         entry = next((c for c in (plan.get("cast") or [])
@@ -265,6 +323,7 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
                     c["name"] = str(d["name"]).strip()
                 if str(d.get("kind") or "").strip():
                     c["kind"] = str(d["kind"]).strip()
+        storyboard_plan.bump_revision(out)
         return out
     schema = ('{"cast": [{"id": "c1", "name": "<short label>", "kind": "<character, object or place>", '
               '"look": "<fixed visual description>"}], '
@@ -272,26 +331,53 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
     raw = ask(cfg, f"Story: {plan.get('story') or ''}\nScenes:\n{_beats_lines(plan)}\nJSON:",
               None, _system(CAST_SYSTEM.replace("{schema}", schema), "flux"), 400 + 150 * n)
     d = _parse_json(raw)
-    cast = []
+    cast = [c for c in (out.get("cast") or []) if isinstance(c, dict)]
+    by_name = {}
+    for c in cast:
+        by_name.setdefault(str(c.get("name") or "").strip().lower(), c)
+    out["cast"] = cast
+    row_ids = {}
     for i, row in enumerate(d.get("cast") or []):
         if not isinstance(row, dict):
             continue
         look = str(row.get("look") or "").strip()
         if not look:
             raise ValueError(f"cast entry {i + 1} has no look: {str(raw)[:400]}")
-        cast.append({"id": str(row.get("id") or f"c{i + 1}"),
-                     "name": str(row.get("name") or f"cast {i + 1}").strip(),
-                     "kind": str(row.get("kind") or "").strip(),
-                     "look": look,
-                     "refs": [],
-                     "variants": []})
-    ids = {c["id"] for c in cast}
-    out["cast"] = cast
+        name = str(row.get("name") or "").strip()
+        match = by_name.get(name.lower()) if name else None
+        response_id = str(row.get("id") or "").strip()
+        if match is not None:
+            row_ids[response_id] = str(match.get("id") or "")
+            row_ids[name] = str(match.get("id") or "")
+        if match is not None and (str(match.get("origin") or "auto") == "manual" or match.get("accepted")):
+            continue   # protected: the entry is kept as-is, the answer row is ignored
+        if match is not None:
+            protected_fields = match.get("manual_fields") or []
+            if "look" not in protected_fields:
+                match["look"] = look
+            if name and "name" not in protected_fields:
+                match["name"] = name
+            kind = str(row.get("kind") or "").strip()
+            if kind and "kind" not in protected_fields:
+                match["kind"] = kind
+            continue
+        cid = storyboard_plan.allocate_asset_id(out)
+        row_ids[response_id] = cid
+        row_ids[name] = cid
+        entry = {"id": cid, "name": name or f"cast {i + 1}",
+                            "kind": str(row.get("kind") or "").strip(),
+                            "look": look, "refs": [], "variants": [], "pick": 0,
+                            "origin": "auto", "accepted": False}
+        cast.append(entry)
+        by_name[name.lower()] = entry
+    ids = {str(c.get("id") or "") for c in out["cast"]}
     for k in range(n):
         row = d.get(f"scene_{k + 1}")
         if not isinstance(row, list):
             row = []
-        out["scenes"][k]["cast"] = [str(x) for x in row if str(x) in ids]
+        mapped = [row_ids.get(str(x), str(x)) for x in row]
+        out["scenes"][k]["cast"] = list(dict.fromkeys(x for x in mapped if x in ids))
+    storyboard_plan.bump_revision(out)
     return out
 
 
@@ -363,7 +449,8 @@ def write_all_fields(cfg: dict, plan: dict, ask=None) -> dict:
 
 def snapshot(plan: dict, scene_id) -> dict:
     """Save the current text fields (DRAFT_KEYS) of the scene with this id as a new draft:
-    max 4 drafts, the oldest drops; pick is not touched. Returns a NEW plan."""
+    max 4 drafts, the oldest drops; the picks are not touched. Bumps the revision (213).
+    Returns a NEW plan."""
     out = _copy_plan(plan)
     s = next((s for s in _scenes(out) if isinstance(s, dict)
               and str(s.get("id") or "") == str(scene_id)), None)
@@ -373,12 +460,15 @@ def snapshot(plan: dict, scene_id) -> dict:
     drafts = list(s.get("drafts") or [])
     drafts.append(draft)
     s["drafts"] = drafts[-4:]
+    from . import storyboard_plan
+    storyboard_plan.bump_revision(out)
     return out
 
 
 def pick_draft(plan: dict, scene_id, i) -> dict:
     """Restore draft i of the scene with this id into the scene's text fields and set
-    pick = i. Returns a NEW plan."""
+    draft_pick = i (213: the draft selection is separate from the image pick - the picked
+    image, files and refs are never touched). Bumps the revision. Returns a NEW plan."""
     out = _copy_plan(plan)
     s = next((s for s in _scenes(out) if isinstance(s, dict)
               and str(s.get("id") or "") == str(scene_id)), None)
@@ -390,7 +480,9 @@ def pick_draft(plan: dict, scene_id, i) -> dict:
         raise ValueError(f"the scene has no draft {i} (it has {len(drafts)} drafts)")
     for f in DRAFT_KEYS:
         s[f] = copy.deepcopy(drafts[i].get(f))
-    s["pick"] = i
+    s["draft_pick"] = i
+    from . import storyboard_plan
+    storyboard_plan.bump_revision(out)
     return out
 
 
@@ -450,8 +542,10 @@ def write_transition(cfg: dict, plan: dict, k, images, ask=None) -> dict:
     if not (0 <= k < len(scenes)):
         raise ValueError(f"scene {k} does not exist (the plan has {len(scenes)} scenes)")
     out = _copy_plan(plan)
+    from . import storyboard_plan
     if k >= len(scenes) - 1:
         out["scenes"][k]["transition"] = ""
+        storyboard_plan.bump_revision(out)
         return out
     ask = ask or _default_ask
     ask_images = list(images or [])
@@ -467,7 +561,36 @@ def write_transition(cfg: dict, plan: dict, k, images, ask=None) -> dict:
     if not t:
         raise ValueError(f"no transition in the LLM answer: {str(raw)[:400]}")
     out["scenes"][k]["transition"] = t
+    storyboard_plan.bump_revision(out)
     return out
+
+
+# 192/193: the prompt variant stages live in story_prompt_variants (module split, 193);
+# these thin wrappers keep the import surface (writer_nodes, the tests).
+
+def write_image_prompts(cfg: dict, plan: dict, k, counts=None, ask=None, variant_id=None) -> dict:
+    """LLM 5 (192): the start-image prompt variants of scene k
+    (story_prompt_variants.write_image_prompts). 213: variant_id (by keyword, AFTER ask) =
+    the targeted single-slot regeneration (e.g. 's3-p2')."""
+    from . import story_prompt_variants
+    return story_prompt_variants.write_image_prompts(cfg, plan, k, counts=counts, ask=ask,
+                                                     variant_id=variant_id)
+
+
+def write_action_prompts(cfg: dict, plan: dict, k, counts=None, images=None, ask=None,
+                         variant_id=None) -> dict:
+    """LLM 6 (192, 193): the Director/action prompt variants of scene k
+    (story_prompt_variants.write_action_prompts). 213: variant_id (by keyword, AFTER ask) =
+    the targeted single-slot regeneration (e.g. 's3-a1')."""
+    from . import story_prompt_variants
+    return story_prompt_variants.write_action_prompts(cfg, plan, k, counts=counts, images=images,
+                                                      ask=ask, variant_id=variant_id)
+
+
+def picked_image_file(plan: dict, k) -> str:
+    """The picked (or last) variant file of scene k (story_prompt_variants.picked_image_file)."""
+    from . import story_prompt_variants
+    return story_prompt_variants.picked_image_file(plan, k)
 
 
 def plan_text(plan: dict) -> str:

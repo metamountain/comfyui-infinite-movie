@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { IM_REGEN, addRegenerateButton, fcReviewToast, storyModeOf, wrapQueue } from "./im_common.js";
+import { IM_REGEN, addRegenerateButton, fcReviewToast, llmNodeOf, wrapQueue } from "./im_common.js";
 import { IM_ROLE_COLORS } from "./im_film.js";
 app.registerExtension({
   name: "InfiniteMovie.GpuPreflight",
@@ -167,12 +167,93 @@ app.registerExtension({
   },
 });
 
-// 2026-11-11 (user: "make the prompt prompt editable, add a restore button"): Story Mode (LLM) – both instructions
-// are plain editable text widgets; the button puts the defaults from the node definition back.
+// 213: the old Story Mode node split into LLM (connection) + Story Prompts (the prompt part).
+// LLM node: check connection + provider fill + the plan result box (the film chain's plan lands here).
 app.registerExtension({
-  name: "InfiniteMovie.StoryModeRestore",
+  name: "InfiniteMovie.LLMNode",
   beforeRegisterNodeDef(nodeType, nodeData) {
-    if (nodeData?.name !== "InfiniteMovieStoryMode") return;
+    if (nodeData?.name !== "InfiniteMovieLLM") return;
+    const onCreated = nodeType.prototype.onNodeCreated;
+    nodeType.prototype.onNodeCreated = function (...a) {
+      const r = onCreated?.apply(this, a);
+      // 2026-11-11 (user: "the model could be shown"): after the check, an empty model field says which one answers
+      const CHECK = "🔌 Check connection";
+      if (!this.widgets?.find((w) => w.name === CHECK)) {
+        const cb = this.addWidget("button", CHECK, null, async () => {
+          const val = (k) => String(this.widgets?.find((x) => x.name === k)?.value ?? "");
+          cb.label = "⏳ checking ...";
+          this.setDirtyCanvas?.(true, true);
+          let res;
+          try {
+            const r = await api.fetchApi("/infinite_movie/llm_check", { method: "POST",
+              body: JSON.stringify({ endpoint: val("endpoint"), model: val("model"), api_key_env: val("api_key_env") }) });
+            res = await r.json();
+          } catch (e) { res = { ok: false, message: String(e) }; }
+          cb.label = `${res.ok ? "🟢" : "🔴"} ${res.message}`;
+          cb.tooltip = res.message;
+          const mw = this.widgets?.find((x) => x.name === "model");
+          if (mw) mw.label = res.ok && res.model && !val("model") ? `model (auto: ${res.model})` : undefined;
+          this.setDirtyCanvas?.(true, true);
+        });
+        cb.serialize = false;
+        cb.options = { ...(cb.options || {}), serialize: false };
+        cb.tooltip = "Asks the server once for its models. Green = reachable (shows the model that will answer).";
+      }
+      // 2026-11-11 (user: "can't see the result of the plan"): plan shown read-only (selectable, copyable) at the
+      // bottom; kept in properties.im_plan so it survives a reload. Filled by the event infinite_movie.storyboard.
+      if (!this.widgets?.find((w) => w.name === "im_plan")) {
+        const lbl = this.addCustomWidget({
+          name: "im_label_plan", type: "im_label", value: null, serialize: false, options: { serialize: false },
+          computeSize: () => [0, 22],
+          draw(ctx, _n, _w, y) {
+            ctx.save(); ctx.fillStyle = "#e8e8e8"; ctx.font = "bold 13px Arial";
+            ctx.fillText("④ Last answer", 14, y + 16); ctx.restore();
+          },
+          mouse() { return false; },
+        });
+        const ta = document.createElement("textarea");
+        ta.readOnly = true;
+        ta.placeholder = "The model's last answer appears here.";
+        ta.style.cssText = "width:100%;height:100%;resize:none;box-sizing:border-box;font:11px monospace;" +
+          "background:#1a1a1a;color:#ddd;border:1px solid #444;border-radius:4px;padding:4px;";
+        ta.value = this.properties?.im_plan || "";
+        this._imPlanEl = ta;
+        this.addDOMWidget("im_plan", "textarea", ta, { serialize: false, getMinHeight: () => 72,
+          getValue: () => ta.value, setValue: () => {} }).serialize = false;
+        void lbl;
+      }
+      // provider fills endpoint / model / api_key_env (table from llm_nodes.PROVIDERS), only on a user change
+      const pw = this.widgets?.find((w) => w.name === "provider");
+      if (pw && !pw._imWrapped) {
+        pw._imWrapped = true;
+        const cb = pw.callback;
+        pw.callback = async (v, ...rest) => {
+          const out = cb?.call(pw, v, ...rest);
+          try {
+            const table = await (await api.fetchApi("/infinite_movie/llm_providers")).json();
+            const p = table?.[pw.value];
+            if (p) for (const k of ["endpoint", "model", "api_key_env"]) {
+              const w = this.widgets?.find((x) => x.name === k);
+              if (w) w.value = p[k] ?? "";
+            }
+            this.setDirtyCanvas?.(true, true);
+          } catch (e) { console.warn("[InfiniteMovie] llm_providers", e); }
+          return out;
+        };
+      }
+      this.setSize?.([this.size[0], Math.max(this.size[1], this.computeSize()[1])]);
+      return r;
+    };
+  },
+});
+
+// 2026-11-11 (user: "make the prompt prompt editable, add a restore button", 213: the prompt part of the
+// split Story Mode node): the three prompts are plain editable text widgets; the button puts the defaults
+// from the node definition back.
+app.registerExtension({
+  name: "InfiniteMovie.StoryPromptsRestore",
+  beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData?.name !== "InfiniteMovieStoryPrompts") return;
     const req = nodeData.input?.required || {};
     const defaults = {};
     for (const k of ["storyboard_instruction", "instruction"]) defaults[k] = req[k]?.[1]?.default ?? "";
@@ -218,71 +299,6 @@ app.registerExtension({
         if (i >= 0 && t >= 0) { this.widgets.splice(i, 1); this.widgets.splice(t, 0, lw); }
       }
       this.setSize?.([this.size[0], Math.max(this.size[1], this.computeSize()[1])]);
-      // 2026-11-11 (user: "the model could be shown"): after the check, an empty model field says which one answers
-      const CHECK = "🔌 Check connection";
-      if (!this.widgets?.find((w) => w.name === CHECK)) {
-        const cb = this.addWidget("button", CHECK, null, async () => {
-          const val = (k) => String(this.widgets?.find((x) => x.name === k)?.value ?? "");
-          cb.label = "⏳ checking ...";
-          this.setDirtyCanvas?.(true, true);
-          let res;
-          try {
-            const r = await api.fetchApi("/infinite_movie/llm_check", { method: "POST",
-              body: JSON.stringify({ endpoint: val("endpoint"), model: val("model"), api_key_env: val("api_key_env") }) });
-            res = await r.json();
-          } catch (e) { res = { ok: false, message: String(e) }; }
-          cb.label = `${res.ok ? "🟢" : "🔴"} ${res.message}`;
-          cb.tooltip = res.message;
-          const mw = this.widgets?.find((x) => x.name === "model");
-          if (mw) mw.label = res.ok && res.model && !val("model") ? `model (auto: ${res.model})` : undefined;
-          this.setDirtyCanvas?.(true, true);
-        });
-        cb.serialize = false;
-        cb.options = { ...(cb.options || {}), serialize: false };
-        cb.tooltip = "Asks the server once for its models. Green = reachable (shows the model that will answer).";
-      }
-      // 2026-11-11 (user: "can't see the result of the plan"): plan shown read-only (selectable, copyable) at the
-      // bottom; kept in properties.im_plan so it survives a reload. Filled by the event infinite_movie.storyboard.
-      if (!this.widgets?.find((w) => w.name === "im_plan")) {
-        const lbl = this.addCustomWidget({
-          name: "im_label_plan", type: "im_label", value: null, serialize: false, options: { serialize: false },
-          computeSize: () => [0, 22],
-          draw(ctx, _n, _w, y) {
-            ctx.save(); ctx.fillStyle = "#e8e8e8"; ctx.font = "bold 13px Arial";
-            ctx.fillText("④ Plan result – written on Regenerate", 14, y + 16); ctx.restore();
-          },
-          mouse() { return false; },
-        });
-        const ta = document.createElement("textarea");
-        ta.readOnly = true;
-        ta.placeholder = "The plan appears here after the first 🔄 Regenerate prompt.";
-        ta.style.cssText = "width:100%;height:100%;resize:none;box-sizing:border-box;font:11px monospace;" +
-          "background:#1a1a1a;color:#ddd;border:1px solid #444;border-radius:4px;padding:4px;";
-        ta.value = this.properties?.im_plan || "";
-        this._imPlanEl = ta;
-        this.addDOMWidget("im_plan", "textarea", ta, { serialize: false, getMinHeight: () => 120,
-          getValue: () => ta.value, setValue: () => {} }).serialize = false;
-        void lbl;
-      }
-      // provider fills endpoint / model / api_key_env (table from llm_nodes.PROVIDERS), only on a user change
-      const pw = this.widgets?.find((w) => w.name === "provider");
-      if (pw && !pw._imWrapped) {
-        pw._imWrapped = true;
-        const cb = pw.callback;
-        pw.callback = async (v, ...rest) => {
-          const out = cb?.call(pw, v, ...rest);
-          try {
-            const table = await (await api.fetchApi("/infinite_movie/llm_providers")).json();
-            const p = table?.[pw.value];
-            if (p) for (const k of ["endpoint", "model", "api_key_env"]) {
-              const w = this.widgets?.find((x) => x.name === k);
-              if (w) w.value = p[k] ?? "";
-            }
-            this.setDirtyCanvas?.(true, true);
-          } catch (e) { console.warn("[InfiniteMovie] llm_providers", e); }
-          return out;
-        };
-      }
       return r;
     };
   },
@@ -294,11 +310,12 @@ api.addEventListener("infinite_movie.warning", (e) => {
   if (text) fcReviewToast("⚠ " + text, "#9a6700", 10000);
 });
 
-// 2026-11-11: the plan from the server -> every Story Mode node (text box ④ + properties, saved with the workflow)
+// 2026-11-11 (213: the split Story Mode node): the plan from the server -> every LLM node
+// (text box ④ + properties, saved with the workflow)
 api.addEventListener("infinite_movie.storyboard", (e) => {
   const text = String(e.detail?.text || "") + (e.detail?.cached ? "\n\n(from cache - same images, story and instruction)" : "");
   for (const n of app.graph?._nodes || []) {
-    if (n.comfyClass !== "InfiniteMovieStoryMode") continue;
+    if (n.comfyClass !== "InfiniteMovieLLM") continue;
     n.properties = n.properties || {};
     n.properties.im_plan = text;
     if (n._imPlanEl) n._imPlanEl.value = text;
@@ -306,9 +323,9 @@ api.addEventListener("infinite_movie.storyboard", (e) => {
   }
 });
 app.registerExtension({
-  name: "InfiniteMovie.StoryModePlanRestore",
+  name: "InfiniteMovie.LLMPlanRestore",
   beforeRegisterNodeDef(nodeType, nodeData) {
-    if (nodeData?.name !== "InfiniteMovieStoryMode") return;
+    if (nodeData?.name !== "InfiniteMovieLLM") return;
     const onCfg = nodeType.prototype.onConfigure;
     nodeType.prototype.onConfigure = function (...a) {
       const r = onCfg?.apply(this, a);
@@ -318,7 +335,7 @@ app.registerExtension({
   },
 });
 
-// 2026-11-11: Settings – while Story Mode is plugged into "LLM", prompt_model is greyed out.
+// 2026-11-11 (213: the split Story Mode node): Settings – while the LLM node is plugged into "LLM", prompt_model is greyed out.
 app.registerExtension({
   name: "InfiniteMovie.SettingsLLMSocket",
   beforeRegisterNodeDef(nodeType, nodeData) {
@@ -326,11 +343,11 @@ app.registerExtension({
     const sync = (node) => {
       const w = node.widgets?.find((x) => x.name === "prompt_model");
       if (!w) return;
-      const on = !!storyModeOf(node);   // plugged in and not bypassed/muted
+      const on = !!llmNodeOf(node);   // plugged in and not bypassed/muted
       if (w.disabled === on && node._imLLMOn === on) return;
       node._imLLMOn = on;
       w.disabled = on;
-      w.label = on ? "prompt_model → Story Mode (LLM)" : undefined;
+      w.label = on ? "prompt_model → LLM" : undefined;
       node.setDirtyCanvas?.(true, true);
     };
     const onConn = nodeType.prototype.onConnectionsChange;

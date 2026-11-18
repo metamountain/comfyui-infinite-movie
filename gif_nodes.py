@@ -25,7 +25,7 @@ import time
 
 from comfy_api.latest import io
 
-from .media import _ffmpeg, _input_videos, _inside, _no_window, probe
+from .media import _ffmpeg, _input_videos, _inside, _no_window, probe, win_save_dialog
 
 FORMATS = ["GIF", "WebP (animated, smaller)"]
 CROPS = {"none": None, "1:1": (1, 1), "4:5": (4, 5), "9:16": (9, 16), "16:9": (16, 9)}
@@ -614,69 +614,14 @@ def gif_save(body: dict, local: bool) -> dict:
     return {"ok": True, "path": target, "text": text, **view_ref(target)}
 
 
-# Windows save dialog in front of the browser (ComfyUI runs in the background, Windows refuses focus:
-# invisible topmost owner window + ALT tap). Same approach as Preview Image MM.
-_WIN_DIALOG_SCRIPT = r'''
-import ctypes, json, os, sys
-from ctypes import wintypes
-start_dir, name = sys.argv[1], sys.argv[2]
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-comdlg32 = ctypes.WinDLL("comdlg32")
-kernel32 = ctypes.WinDLL("kernel32")
-user32.CreateWindowExW.restype = wintypes.HWND
-user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
-                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                   wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
-kernel32.GetModuleHandleW.restype = wintypes.HMODULE
-
-class OPENFILENAMEW(ctypes.Structure):
-    _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND),
-                ("hInstance", wintypes.HINSTANCE), ("lpstrFilter", wintypes.LPCWSTR),
-                ("lpstrCustomFilter", wintypes.LPWSTR), ("nMaxCustFilter", wintypes.DWORD),
-                ("nFilterIndex", wintypes.DWORD), ("lpstrFile", wintypes.LPWSTR),
-                ("nMaxFile", wintypes.DWORD), ("lpstrFileTitle", wintypes.LPWSTR),
-                ("nMaxFileTitle", wintypes.DWORD), ("lpstrInitialDir", wintypes.LPCWSTR),
-                ("lpstrTitle", wintypes.LPCWSTR), ("Flags", wintypes.DWORD),
-                ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
-                ("lpstrDefExt", wintypes.LPCWSTR), ("lCustData", wintypes.LPARAM),
-                ("lpfnHook", wintypes.LPVOID), ("lpTemplateName", wintypes.LPCWSTR),
-                ("pvReserved", wintypes.LPVOID), ("dwReserved", wintypes.DWORD),
-                ("FlagsEx", wintypes.DWORD)]
-
-owner = user32.CreateWindowExW(0x88, "STATIC", "Movie to GIF", 0x80000000, 0, 0, 0, 0,
-                               None, None, kernel32.GetModuleHandleW(None), None)
-user32.keybd_event(0x12, 0, 0, 0)
-user32.keybd_event(0x12, 0, 2, 0)
-user32.SetForegroundWindow(owner)
-first = os.path.basename(name)
-if start_dir and os.path.isdir(start_dir):
-    first = os.path.join(start_dir, first)   # a full path beats the dialog's remembered folder
-buf = ctypes.create_unicode_buffer(first, 32768)
-ofn = OPENFILENAMEW()
-ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
-ofn.hwndOwner = owner
-ofn.lpstrFilter = "GIF / WebP\0*.gif;*.webp\0All files\0*.*\0\0"
-ofn.nFilterIndex = 1
-ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
-ofn.nMaxFile = len(buf)
-ofn.lpstrInitialDir = start_dir or None
-ofn.Flags = 0x80000 | 0x8 | 0x800 | 0x2   # EXPLORER | NOCHANGEDIR | PATHMUSTEXIST | OVERWRITEPROMPT
-ofn.lpstrDefExt = os.path.splitext(name)[1].lstrip(".") or "gif"
-ok = comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
-user32.DestroyWindow(owner)
-sys.stdout.write("\nGIFPATH:" + json.dumps(buf.value if ok else "") + "\n")
-'''
-
-
 def save_dialog(start_dir: str, name: str) -> str:
     """The Windows save dialog on the ComfyUI computer. '' = cancelled."""
-    import sys
-    r = subprocess.run([sys.executable, "-I", "-c", _WIN_DIALOG_SCRIPT, start_dir or "", name or ""],
-                       capture_output=True, text=True, encoding="utf-8", timeout=3600)
-    lines = [x[8:] for x in (r.stdout or "").splitlines() if x.startswith("GIFPATH:")]
-    if r.returncode != 0 or not lines:
-        raise RuntimeError(f"save dialog failed: {(r.stderr or '').strip()[-300:]}")
-    return json.loads(lines[-1])
+    return win_save_dialog(
+        start_dir, os.path.basename(name or ""),
+        title="Movie to GIF",
+        file_filter="GIF / WebP|*.gif;*.webp|All files|*.*",
+        default_ext=os.path.splitext(name or "")[1].lstrip(".") or "gif",
+    )
 
 
 def dialog_start(body: dict) -> tuple:

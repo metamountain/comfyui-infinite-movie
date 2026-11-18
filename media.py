@@ -548,3 +548,73 @@ def _concat_segments(seg_paths, save_folder, save_name, loop,
     print(f"[concat] {status}")
     return film_path, check, total, float(fps)
 
+
+_WIN_SAVE_SCRIPT = r'''
+import ctypes, json, os, sys
+from ctypes import wintypes
+start_dir, name, title, file_filter, default_ext = sys.argv[1:6]
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+comdlg32 = ctypes.WinDLL("comdlg32")
+kernel32 = ctypes.WinDLL("kernel32")
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                   wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+class OPENFILENAMEW(ctypes.Structure):
+    _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND),
+                ("hInstance", wintypes.HINSTANCE), ("lpstrFilter", wintypes.LPCWSTR),
+                ("lpstrCustomFilter", wintypes.LPWSTR), ("nMaxCustFilter", wintypes.DWORD),
+                ("nFilterIndex", wintypes.DWORD), ("lpstrFile", wintypes.LPWSTR),
+                ("nMaxFile", wintypes.DWORD), ("lpstrFileTitle", wintypes.LPWSTR),
+                ("nMaxFileTitle", wintypes.DWORD), ("lpstrInitialDir", wintypes.LPCWSTR),
+                ("lpstrTitle", wintypes.LPCWSTR), ("Flags", wintypes.DWORD),
+                ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
+                ("lpstrDefExt", wintypes.LPCWSTR), ("lCustData", wintypes.LPARAM),
+                ("lpfnHook", wintypes.LPVOID), ("lpTemplateName", wintypes.LPCWSTR),
+                ("pvReserved", wintypes.LPVOID), ("dwReserved", wintypes.DWORD),
+                ("FlagsEx", wintypes.DWORD)]
+
+owner = user32.CreateWindowExW(0x88, "STATIC", "Infinite Movie", 0x80000000, 0, 0, 0, 0,
+                               None, None, kernel32.GetModuleHandleW(None), None)
+user32.keybd_event(0x12, 0, 0, 0)
+user32.keybd_event(0x12, 0, 2, 0)
+user32.SetForegroundWindow(owner)
+first = name
+if start_dir and os.path.isdir(start_dir) and first:
+    first = os.path.join(start_dir, first)
+buf = ctypes.create_unicode_buffer(first, 32768)
+ofn = OPENFILENAMEW()
+ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+ofn.hwndOwner = owner
+ofn.lpstrFilter = file_filter.replace("|", "\0") + "\0\0"
+ofn.nFilterIndex = 1
+ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
+ofn.nMaxFile = len(buf)
+ofn.lpstrInitialDir = start_dir or None
+ofn.lpstrTitle = title
+ofn.lpstrDefExt = default_ext or None
+ofn.Flags = 0x80000 | 0x8 | 0x800 | 0x2
+ok = comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
+user32.DestroyWindow(owner)
+sys.stdout.write("\nIMSAVE:" + json.dumps(buf.value if ok else "") + "\n")
+'''
+
+
+def win_save_dialog(start_dir: str, name: str, *, title: str,
+                    file_filter: str, default_ext: str = "") -> str:
+    """Open a native Windows SaveFileDialog in an isolated child process. Returns '' when cancelled."""
+    import json as _json
+    import sys
+    r = subprocess.run(
+        [sys.executable, "-I", "-c", _WIN_SAVE_SCRIPT,
+         start_dir or "", name or "", title, file_filter, default_ext],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600,
+    )
+    lines = [x[7:] for x in (r.stdout or "").splitlines() if x.startswith("IMSAVE:")]
+    if r.returncode != 0 or not lines:
+        raise RuntimeError(f"save dialog failed: {(r.stderr or '').strip()[-300:]}")
+    return _json.loads(lines[-1])
+
+

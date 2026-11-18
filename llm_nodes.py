@@ -1,12 +1,20 @@
-"""Infinite Movie · Story Mode (LLM) (2026-11-11, user: "node for a local LLM, the small ones are no good for complex prompts;
-plugs into settings, holds the LLM settings and the prompt prompt").
+"""Infinite Movie · LLM + Story Prompts (2026-11-11, user: "node for a local LLM, the small ones are no good for
+complex prompts"; 213, user: "rebuso is only serves as llm - extract the prompt part and give it a new name";
+214B, user: "use the same node for pipeline configuration and ordinary LLM calls"):
+TWO nodes: the connection (which also answers ordinary questions) and the prompts.
 
-Plugs into Settings › `LLM` (user: "threading it into the chain is counterintuitive, let story mode
-flow into prompt model"): connected, the Auto Prompts write their prompt (still per image pair: JSON description,
-then the shot text) with a vision LLM on a server instead of the small model ComfyUI loads itself. `provider` fills
-endpoint/model/key name with the usual defaults (local server, Ollama, LM Studio, OpenAI, Gemini, OpenRouter); all
-of them speak the OpenAI chat API. The API key is never stored in the workflow: only the NAME of an environment
-variable. Nothing here starts, stops or unloads another program.
+- InfiniteMovieLLM: the LLM CONNECTION (provider, endpoint, model, api_key_env, thinking, temperature,
+  timeout, free_vram). Plugs into Settings › `LLM`: connected, the Auto Prompts write their prompt (still per
+  image pair: JSON description, then the shot text) with a vision LLM on a server instead of the small model
+  ComfyUI loads itself. `provider` fills endpoint/model/key name with the usual defaults (local server, Ollama,
+  LM Studio, OpenAI, Gemini, OpenRouter); all of them speak the OpenAI chat API. The API key is never stored in
+  the workflow: only the NAME of an environment variable.
+  The same node also answers ORDINARY questions (214B): an optional image, a prompt and a system prompt go in,
+  the answer comes out as a plain STRING (output `answer`, index 1). The system prompt defaults to the
+  universal "You are a helpful assistant." - type your own instructions into it. Empty prompt and no image = no
+  call, so a config-only node in the film chain never touches the network.
+- InfiniteMovieStoryPrompts: the PROMPT part (story, storyboard_instruction, instruction). Feeds the Writer
+  (storyboard) or Settings › `prompts` (film chain). Nothing here starts, stops or unloads another program.
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ import urllib.request
 
 from comfy_api.latest import io
 
-from .settings_nodes import STORY_MODE
+from .settings_nodes import STORY_MODE, STORY_PROMPTS
 
 THINKING = ["off", "low", "medium", "high"]
 
@@ -108,7 +116,7 @@ def pick_model(listing: dict) -> str:
 def resolve_model(cfg: dict) -> str:
     m = str(cfg.get("model") or "").strip()
     if not m and not cfg.get("local", True):
-        raise RuntimeError("LLM: enter a vision model id in Story Mode › model (cloud APIs list many models).")
+        raise RuntimeError("LLM: enter a vision model id in the LLM node's model field (cloud APIs list many models).")
     return m or pick_model(_request(cfg, "/models", timeout=15))
 
 
@@ -137,7 +145,8 @@ def build_payload(cfg: dict, model: str, system: str, text: str, urls: list[str]
                   temperature: float, seed: int) -> dict:
     """Chat-completions request (pure, testable). Thinking via chat_template_kwargs (llama.cpp / vLLM chat templates);
     servers without it ignore the field. Thinking gets extra token budget on top of the answer."""
-    content = [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": u}} for u in urls]
+    # an empty text part is rejected by some APIs (OpenAI) - an image-only question sends image parts only
+    content = ([{"type": "text", "text": text}] if text else []) + [{"type": "image_url", "image_url": {"url": u}} for u in urls]
     think = str(cfg.get("thinking") or "off")
     payload = {
         "model": model,
@@ -195,7 +204,7 @@ llm_gen.needs_images = True
 # goes into the system prompt of every call.
 STORYBOARD_SYSTEM = (
     "You plan a short film made of video shots. You get all key images in film order; shot k runs from image k to "
-    "image k+1{loop}. Write a coherent story arc across all shots: a clear progression, variety, and a meaningful "
+    "image k+1. Write a coherent story arc across all shots: a clear progression, variety, and a meaningful "
     "build-up, matching what the images show. Each shot field is ONE sentence saying what HAPPENS during that shot - "
     "the change from its start image to its end image - not what one image shows. Answer ONLY with this JSON:\n"
     "{schema}\nPositive words only, never mention images or frames.")
@@ -221,11 +230,15 @@ def storyboard_schema(n: int, total: int | None = None, cuts=(), opens=()) -> st
 
 
 def storyboard_system(text, n: int, total: int, loop: bool, cuts=(), opens=()) -> str:
-    """Storyboard system prompt from the (editable) text: {loop} and {schema} are filled in; without {schema} the
-    JSON template is appended, so an edited text can never break the parsing."""
+    """Storyboard system prompt from the (editable) text: the default text is loop-free; the loop note is filled
+    into a {loop} placeholder (edited texts) or appended when loop is set. Without {schema} the JSON template is
+    appended, so an edited text can never break the parsing."""
     text = str(text or "").strip() or STORYBOARD_SYSTEM
     schema = storyboard_schema(n, total, cuts, opens)
-    text = text.replace("{loop}", ", the last shot returns to image 1" if loop else "")
+    if "{loop}" in text:
+        text = text.replace("{loop}", ", the last shot returns to image 1" if loop else "")
+    elif loop:
+        text += " The film is a loop: the last shot returns to image 1."
     if "{schema}" in text:
         return text.replace("{schema}", schema)
     return f"{text}\nAnswer ONLY with this JSON:\n{schema}"
@@ -238,13 +251,23 @@ def red_thread(system: str, story: str) -> str:
 
 def parse_storyboard(text: str, n: int):
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    d = None
     m = re.search(r"\{.*\}", text, flags=re.S)
-    if not m:
-        return None
-    try:
-        d = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return None
+    if m:
+        try:
+            d = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            d = None
+    if not isinstance(d, dict):
+        # a cut-off or dirty answer (missing final brace) is repaired before giving up
+        from . import story_writer   # lazy: story_writer imports this module lazily too
+        repaired = story_writer.repair_json_object(text)
+        if repaired is None:
+            return None
+        try:
+            d = json.loads(repaired)
+        except json.JSONDecodeError:
+            return None
     shots = [str(d.get(f"shot_{k + 1}") or "").strip() for k in range(n)]
     if not all(shots):   # also accept the list form
         shots = [str(x).strip() for x in (d.get("shots") or []) if str(x).strip()]
@@ -287,25 +310,25 @@ def storyboard(cfg: dict, files: list, loop: bool, story: str, seed: int = 0, ca
     raw = ask(cfg, f"{len(files)} key images in film order.\n{lines}\nJSON:", files, system, 250 * n + 300)
     sb = parse_storyboard(raw, n)
     if not sb:
-        print(f"[InfiniteMovieStoryMode] storyboard unusable (need {n} beats), shots are written from their pairs only:\n"
+        print(f"[InfiniteMovieLLM] storyboard unusable (need {n} beats), shots are written from their pairs only:\n"
               f"{str(raw)[:600]}")
     if sb:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(sb, f, ensure_ascii=False, indent=1)
-        print(f"[InfiniteMovieStoryMode] storyboard: {sb['arc']}\n" + "\n".join(f"  {k + 1}. {b}" for k, b in enumerate(sb["shots"])))
+        print(f"[InfiniteMovieLLM] storyboard: {sb['arc']}\n" + "\n".join(f"  {k + 1}. {b}" for k, b in enumerate(sb["shots"])))
     announce_storyboard(sb, raw=None if sb else str(raw)[:600])
     return sb
 
 
 def storyboard_text(sb, raw=None) -> str:
-    """Plan as plain text for the Story Mode node (user: "can't see the result of the plan")."""
+    """Plan as plain text for the LLM node (user: "can't see the result of the plan")."""
     if not sb:
         return "Plan failed - shots are written from their image pairs only.\nLLM answer:\n" + str(raw or "")
     return f"Arc: {sb['arc']}\n\n" + "\n".join(f"Shot {k + 1}: {b}" for k, b in enumerate(sb["shots"]))
 
 
 def announce_storyboard(sb, cached: bool = False, raw=None):
-    """Send the plan to the browser (event infinite_movie.storyboard), shown in the Story Mode node."""
+    """Send the plan to the browser (event infinite_movie.storyboard), shown in the LLM node."""
     from .media import send_ui
     send_ui("infinite_movie.storyboard", {"text": storyboard_text(sb, raw), "cached": bool(cached)})
 
@@ -327,20 +350,26 @@ def llm_label(cfg: dict) -> str:
     return f"LLM {cfg.get('_model') or str(cfg.get('model') or '').strip() or '(server default)'}"
 
 
-class InfiniteMovieStoryMode(io.ComfyNode):
+# default role for ordinary questions asked through the LLM node (214B)
+UNIVERSAL_SYSTEM = "You are a helpful assistant."
+
+
+class InfiniteMovieLLM(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="InfiniteMovieStoryMode",
-            display_name="Story Mode (LLM) · Infinite Movie",
+            node_id="InfiniteMovieLLM",
+            display_name="LLM Infinite",
             category="Infinite Movie/0 Setup",
-            search_aliases=["infinite movie", "story", "story mode", "llm", "openai", "ollama", "lm studio", "gemini",
-                            "openrouter", "local llm", "vision", "prompt model", "server"],
-            description="Story mode: a bigger vision LLM (local server, Ollama, LM Studio or a cloud API) first reads "
-                        "ALL images and plans the film (arc + one beat per shot), then every Auto Prompt writes its "
-                        "shot from its two images and its beat. The red thread (`story`) goes into every system "
-                        "prompt. Plug `LLM` into Settings › `LLM`: it replaces the "
-                        "small prompt model. Unplugged or bypassed = off.",
+            search_aliases=["infinite movie", "llm", "openai", "ollama", "lm studio", "gemini", "openrouter",
+                            "local llm", "vision", "prompt model", "server", "ask", "chat", "answer",
+                            "normal llm"],
+            description="The LLM connection: provider, endpoint, model, key name, thinking, temperature, timeout. "
+                        "Plug `LLM` into Settings › `LLM`: a bigger vision LLM (local server, Ollama, LM Studio "
+                        "or a cloud API) writes the shot prompts instead of the small prompt model. The prompts "
+                        "themselves live in the Story Prompts node. Unplugged or bypassed = off. The same node "
+                        "also answers ordinary questions: an optional image, a prompt and a system prompt go in, "
+                        "the answer comes out as a plain STRING (`answer`). Empty prompt and no image = no call.",
             inputs=[
                 io.Combo.Input("provider", options=list(PROVIDERS), default=next(iter(PROVIDERS)),
                                tooltip="Fills endpoint, model and api_key_env with the usual values; change them "
@@ -361,17 +390,6 @@ class InfiniteMovieStoryMode(io.ComfyNode):
                                 tooltip="NAME of the environment variable that holds your API key, e.g. "
                                         "OPENAI_API_KEY. The key itself is never stored in the workflow. Empty = no key "
                                         "(local servers)."),
-                io.String.Input("story", multiline=True, default="",
-                                tooltip="Red thread of the film, goes into every system prompt, e.g. 'one year at the "
-                                        "rock house, calm, ends where it began'. Empty = the LLM finds it in the images."),
-                io.String.Input("storyboard_instruction", multiline=True, default=STORYBOARD_SYSTEM,
-                                tooltip="Pass 1 - what the LLM is told when it reads all images and plans the film. "
-                                        "{loop} = loop note, {schema} = the JSON answer template (appended if missing). "
-                                        "Restore default prompts brings the original back."),
-                io.String.Input("instruction", multiline=True, default=LLM_SYSTEM,
-                                tooltip="Pass 2 - what the LLM is told for each shot (system prompt). {words} = "
-                                        "max_words from Prompt Style. Replaces the Prompt Style text while Story Mode "
-                                        "is plugged in. Restore default prompts brings the original back."),
                 io.Combo.Input("thinking", options=THINKING, default="off",
                                tooltip="Reasoning before answering (local servers with chat_template_kwargs, e.g. "
                                        "llama.cpp, vLLM). off = fastest; low/medium for tricky image pairs."),
@@ -381,23 +399,48 @@ class InfiniteMovieStoryMode(io.ComfyNode):
                              tooltip="Seconds to wait for one answer (a sleeping server may need to load first)."),
                 io.Boolean.Input("free_vram", advanced=True, default=True,
                                  tooltip="Unload ComfyUI's own models before asking, so a local LLM has room on the GPU."),
+                io.Int.Input("max_tokens", advanced=True, default=1024, min=16, max=16384, step=16,
+                             tooltip="Maximum tokens in an ordinary answer (thinking counts too). Used by the "
+                                     "`answer` output only; the film chain sizes its own calls. Empty answer? "
+                                     "Raise this or set thinking off."),
+                io.Image.Input("image", optional=True,
+                               tooltip="Optional image (or batch) for an ordinary question - the model should "
+                                       "see it. Vision model required. Empty prompt and no image = no call."),
+                io.String.Input("prompt", multiline=True, default="", optional=True, force_input=True,
+                                tooltip="Your message to the model for an ordinary question (the image is "
+                                        "attached automatically). Empty prompt and no image = no call (the node "
+                                        "only provides the connection)."),
+                io.String.Input("system_prompt", multiline=True, default=UNIVERSAL_SYSTEM, optional=True,
+                                force_input=True,
+                                tooltip="The model's role for an ordinary question. Defaults to the universal "
+                                        "'You are a helpful assistant.' - type more specific instructions here."),
             ],
             outputs=[
                 STORY_MODE.Output("llm", display_name="LLM",
                                   tooltip="Plug into Infinite Movie · Settings › LLM."),
+                io.String.Output("answer", display_name="answer",
+                                 tooltip="The model's reply to an ordinary question (plain STRING - wire it "
+                                         "anywhere). Empty when there is no prompt and no image."),
             ],
         )
 
     @classmethod
-    def execute(cls, provider="custom", endpoint="", model="", api_key_env="", story="", storyboard_instruction="",
-                instruction="", thinking="off", temperature=0.7, timeout=180, free_vram=True) -> io.NodeOutput:
-        return io.NodeOutput(story_mode(provider, endpoint, model, api_key_env, story, storyboard_instruction,
-                                        instruction, thinking, temperature, timeout, free_vram))
+    def execute(cls, provider="custom", endpoint="", model="", api_key_env="", thinking="off", temperature=0.7,
+                timeout=180, free_vram=True, max_tokens=1024, image=None, prompt="",
+                system_prompt=UNIVERSAL_SYSTEM) -> io.NodeOutput:
+        conn = llm_cfg(provider, endpoint, model, api_key_env, thinking, temperature, timeout, free_vram)
+        answer = ""
+        text = str(prompt or "").strip()
+        if conn["llm"] and (text or image is not None):
+            system = str(system_prompt or "").strip() or UNIVERSAL_SYSTEM
+            answer = llm_gen(conn["llm"], text, image, system, int(max_tokens), float(temperature), 0)
+        return io.NodeOutput(conn, answer)
 
 
-def story_mode(provider="custom", endpoint="", model="", api_key_env="", story="", storyboard_instruction="",
-               instruction="", thinking="off", temperature=0.7, timeout=180, free_vram=True) -> dict:
-    """Pure function: what Story Mode hands to Settings. Empty endpoint -> llm None (off)."""
+def llm_cfg(provider="custom", endpoint="", model="", api_key_env="", thinking="off", temperature=0.7,
+            timeout=180, free_vram=True) -> dict:
+    """Pure function: what the LLM node hands to Settings. Empty endpoint -> llm None (off). The prompt fields
+    (story, storyboard_instruction, instruction) come from the Story Prompts node; Settings merges them in."""
     ep = str(endpoint or "").strip()
     llm = None
     if ep:
@@ -405,12 +448,50 @@ def story_mode(provider="custom", endpoint="", model="", api_key_env="", story="
                "api_key_env": str(api_key_env or "").strip(),
                "local": PROVIDERS.get(provider, PROVIDERS["custom"])["local"],
                "thinking": thinking, "temperature": float(temperature), "timeout": int(timeout),
-               "free_vram": bool(free_vram), "story_mode": True, "story": str(story or "").strip(),
-               "storyboard_instruction": str(storyboard_instruction or "").strip()}
-    return {"llm": llm, "llm_instruction": str(instruction or "").strip() if ep else ""}
+               "free_vram": bool(free_vram), "story_mode": True, "story": "", "storyboard_instruction": ""}
+    return {"llm": llm, "llm_instruction": ""}
 
 
-LLM_NODE_LIST = [InfiniteMovieStoryMode]
+class InfiniteMovieStoryPrompts(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="InfiniteMovieStoryPrompts",
+            display_name="Story Prompts · Infinite Movie",
+            category="Infinite Movie/0 Setup",
+            search_aliases=["infinite movie", "story", "story prompts", "instruction", "prompt", "llm"],
+            description="The prompts the LLM is told: the red thread (story) and the two instructions (plan + shot). "
+                        "Feed it to the Writer (storyboard) or plug it into Settings › `prompts` (film chain). "
+                        "The LLM connection itself lives in the LLM node.",
+            inputs=[
+                io.String.Input("story", multiline=True, default="",
+                                tooltip="Red thread of the film, goes into every system prompt, e.g. 'one year at the "
+                                        "rock house, calm, ends where it began'. Empty = the LLM finds it in the images."),
+                io.String.Input("storyboard_instruction", multiline=True, default=STORYBOARD_SYSTEM,
+                                tooltip="Pass 1 - what the LLM is told when it reads all images and plans the film. "
+                                        "The default is loop-free; the loop note is added only when the film's loop "
+                                        "is set (a {loop} placeholder in an edited text is still filled in). "
+                                        "{schema} = the JSON answer template (appended if missing). "
+                                        "Restore default prompts brings the original back."),
+                io.String.Input("instruction", multiline=True, default=LLM_SYSTEM,
+                                tooltip="Pass 2 - what the LLM is told for each shot (system prompt). {words} = "
+                                        "max_words from Prompt Style. Replaces the Prompt Style text while the LLM "
+                                        "is plugged in. Restore default prompts brings the original back."),
+            ],
+            outputs=[
+                STORY_PROMPTS.Output("prompts", display_name="prompts",
+                                     tooltip="Feed the Writer (storyboard) or plug into Infinite Movie · Settings › prompts."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, story="", storyboard_instruction="", instruction="") -> io.NodeOutput:
+        return io.NodeOutput({"story": str(story or "").strip(),
+                              "storyboard_instruction": str(storyboard_instruction or "").strip(),
+                              "instruction": str(instruction or "").strip()})
+
+
+LLM_NODE_LIST = [InfiniteMovieLLM, InfiniteMovieStoryPrompts]
 
 
 def check_connection(cfg: dict) -> dict:
@@ -457,7 +538,7 @@ def _register_routes():
             cfg = {k: str(data.get(k) or "") for k in ("endpoint", "model", "api_key_env")}
             return web.json_response(await asyncio.to_thread(check_connection, cfg))
     except Exception as e:  # noqa: BLE001
-        print(f"[InfiniteMovieStoryMode] provider route not registered: {e}")
+        print(f"[InfiniteMovieLLM] provider route not registered: {e}")
 
 
 _register_routes()

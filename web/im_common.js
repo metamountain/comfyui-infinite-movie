@@ -121,12 +121,42 @@ export function settingsNodeOf(node) {
   return settingsChainOf(node).settings;
 }
 
-// 2026-11-11: Story Mode (LLM) plugged into Settings › "LLM" (input name "llm"), active = not bypassed/muted.
-export function storyModeOf(settingsNode) {
+// 2026-11-11 (213: the old Story Mode node split into LLM + Story Prompts): the LLM node plugged into
+// Settings › "LLM" (input name "llm"), active = not bypassed/muted.
+export function llmNodeOf(settingsNode) {
   const inp = settingsNode?.inputs?.find((i) => i.name === "llm");
   if (inp?.link == null) return null;
   const src = settingsNode.graph?.getNodeById(getLink(settingsNode.graph, inp.link)?.origin_id);
   return src && (src.mode ?? 0) === 0 ? src : null;
+}
+
+// 213: the Story Prompts node plugged into Settings › "prompts" (input name "prompts"),
+// active = not bypassed/muted.
+export function promptsNodeOf(settingsNode) {
+  const inp = settingsNode?.inputs?.find((i) => i.name === "prompts");
+  if (inp?.link == null) return null;
+  const src = settingsNode.graph?.getNodeById(getLink(settingsNode.graph, inp.link)?.origin_id);
+  return src && (src.mode ?? 0) === 0 ? src : null;
+}
+
+// 213: the LLM connection cfg of the stage routes from the LLM node's widgets (null = no usable endpoint).
+export function llmCfgOf(llmNode) {
+  if (!llmNode) return null;
+  const v = (k, d = "") => imWidget(llmNode, k)?.value ?? d;
+  const endpoint = String(v("endpoint")).trim();
+  if (!endpoint) return null;
+  return { provider: v("provider", "custom"), endpoint, model: String(v("model")).trim(),
+           api_key_env: String(v("api_key_env")).trim(), thinking: v("thinking", "off"),
+           temperature: Number(v("temperature", 0.7)), timeout: Number(v("timeout", 180)), free_vram: false,
+           story_mode: true };
+}
+
+export function writerPromptConfig(node) {
+  const stored = node?.properties?.im_writer_prompts;
+  return {
+    scene_instructions: String(stored?.scene_instructions ?? ""),
+    prompt_instructions: String(stored?.prompt_instructions ?? ""),
+  };
 }
 
 export const IM_REGEN = "🔄 Regenerate prompt";
@@ -138,7 +168,7 @@ export function addRegenerateButton(node) {
     if (!promptW || !kwW) return;
     const sNode = settingsNodeOf(node);
     const model = sNode?.widgets?.find((w) => w.name === "prompt_model")?.value;
-    if (model === "off" && !storyModeOf(sNode)) {
+    if (model === "off" && !llmNodeOf(sNode)) {
       btn.name = "⚠ choose a prompt_model in Settings";
       node.setDirtyCanvas(true, true);
       return;

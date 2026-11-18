@@ -18,24 +18,32 @@ import { PP_CSS } from "./im_prompt_progress.js";
 import { alignTwins } from "./im_twin.js";
 
 // Tile = preview box of a standard Load Image node (TILE_W x TILE_H in im_storyboard_model.js, shared with Cut)
-const GAP = 10, PROMPT_W = 250, PROMPT_V_W = 200, TOOLBAR_H = 66, MARGIN = 10;   // PROMPT_V_W: each extra variant field
+const GAP = 10, PROMPT_W = 250, PROMPT_V_W = 200, TOOLBAR_H = 70, MARGIN = 10;   // PROMPT_V_W: each extra variant field
 
 const CSS = `
 .imsb { position:relative; font:12px system-ui,sans-serif; color:#ddd; box-sizing:border-box; padding:0 ${MARGIN}px; }
 .imsb * { box-sizing:border-box; }
-.imsb-tb { display:flex; flex-wrap:wrap; gap:6px; height:${TOOLBAR_H}px; align-content:flex-start; }
-.imsb-tb button, .imsb-cnt { height:28px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd; cursor:pointer; font:600 12px system-ui; padding:0 9px; }
-.imsb-tb button:hover { background:#383838; }
-.imsb-cnt { display:flex; align-items:center; gap:6px; cursor:default; }
+.imsb-tb { display:flex; flex-wrap:wrap; gap:10px; height:80px; align-content:flex-start; }
+.imsb-tb button, .imsb-cnt { height:30px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd; cursor:pointer; font:600 12px system-ui; padding:0 12px; }
+.imsb-tb button:hover:not(:disabled) { background:#383838; }
+.imsb-tb button:disabled { opacity:.38; cursor:default; }
+.imsb-tb button.imsb-btn-primary, .imw-btn-primary, .imb-btn-primary {
+  height:30px; border-radius:4px; background:#353535 !important; border:1px solid #6a6a6a !important;
+  color:#f0f0f0 !important; font:700 12px system-ui !important; padding:0 12px !important; cursor:pointer;
+}
+.imsb-tb button.imsb-btn-primary:hover:not(:disabled), .imw-btn-primary:hover:not(:disabled), .imb-btn-primary:hover:not(:disabled) {
+  background:#444 !important; border-color:#888 !important;
+}
+.imsb-cnt { display:flex; align-items:center; gap:10px; cursor:default; }
 .imsb-cnt b { cursor:pointer; padding:0 3px; }
 .imsb-bd { position:relative; }
-.imsb-wp { position:absolute; display:flex; gap:6px; }
-.imsb-wp button { flex:1; min-width:0; height:28px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd;
+.imsb-wp { position:absolute; display:flex; gap:10px; }
+.imsb-wp button { flex:1; min-width:0; height:30px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd;
   cursor:pointer; font:600 12px system-ui; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .imsb-wp button:hover { background:#383838; }
 .imsb-t { position:absolute; left:0; border-radius:5px; background:#222; border:1px solid #4a4a4a; overflow:hidden; cursor:grab; user-select:none; }
 .imsb-t img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
-.imsb-t.ph { background:#5a5a5a; }
+.imsb-t.ph { background:#1b1b1b; border-style:dashed; border-color:#444; }
 .imsb-t.empty { border:2px dashed #555; display:flex; align-items:center; justify-content:center; color:#888; cursor:pointer; }
 .imsb-t.drag { background:#1f3550; border:3px solid #4af; opacity:.85; }
 .imsb-t.land { animation:imsb-land 1.2s ease-out; }
@@ -96,10 +104,23 @@ document.head.appendChild(Object.assign(document.createElement("style"), { textC
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 
 function pickFiles(multiple, accept = "image/*") {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const inp = Object.assign(el("input"), { type: "file", accept, multiple });
-    inp.onchange = () => resolve([...(inp.files || [])]);
-    inp.click();
+    const finish = () => {
+      const files = [...(inp.files || [])];
+      inp.remove();
+      resolve(files);
+    };
+    inp.hidden = true;
+    inp.addEventListener("change", finish, { once: true });
+    inp.addEventListener("cancel", finish, { once: true });
+    document.body.appendChild(inp);
+    try {
+      inp.click();
+    } catch (error) {
+      inp.remove();
+      reject(error);
+    }
   });
 }
 
@@ -385,8 +406,11 @@ function promptEl(node, rows, i, loop) {
   };
   setLamp();
   // One layout for full and half boxes (user 2026-11-15): every control in the header, below only the text
-  const rg = el("span", "ct re" + (busy ? " busy" : ""), busy ? "…" : "↻");
-  rg.title = busy ? "Writing the prompt…" : "Regenerate prompt";
+  const hasText = !!r.prompt.trim();
+  const rg = el("button", "ct re" + (busy ? " busy" : ""), busy ? "…" : (hasText ? "↻ Regenerate" : "✎ Generate"));
+  rg.type = "button";
+  rg.style.cssText = "height:22px;padding:0 8px;background:#2b2b2b;border:1px solid #4a4a4a;border-radius:3px;color:#ddd;font:600 11px system-ui;cursor:pointer;white-space:nowrap;";
+  rg.title = busy ? "Writing the prompt…" : (hasText ? "Regenerate prompt" : "Generate prompt");
   rg.onpointerdown = (e) => e.stopPropagation();
   rg.onclick = (e) => { e.stopPropagation(); if (!busy) regen(node, [i]); };
   hd.append(lamp, rg);
@@ -401,8 +425,11 @@ function promptEl(node, rows, i, loop) {
       const c = el("div", "vc"), h = el("div", "vh"), L = l.toUpperCase();
       const lp = el("span", "lamp " + (busy ? "wait" : words(field.value) >= 5 ? "ok" : "wait"));
       lp.title = l === "a" ? lamp.title : field.value.trim() ? "Own prompt" : "Empty – renders with prompt A";
-      const re = el("span", "vre", busy ? "…" : "↻");
-      re.title = `Write prompt ${L} with the LLM (an own take from the same two images)`;
+      const hasV = !!field.value.trim();
+      const re = el("button", "vre", busy ? "…" : (hasV ? "↻ Regenerate" : "✎ Generate"));
+      re.type = "button";
+      re.style.cssText = "height:20px;padding:0 6px;background:#2b2b2b;border:1px solid #4a4a4a;border-radius:3px;color:#ddd;font:600 10px system-ui;cursor:pointer;white-space:nowrap;";
+      re.title = `${hasV ? "Regenerate" : "Generate"} prompt ${L} with the LLM (an own take from the same two images)`;
       re.onpointerdown = (e) => e.stopPropagation();
       re.onclick = (e) => { e.stopPropagation(); if (!busy) regen(node, [l === "a" ? i : [i, l]]); };
       h.append(el("span", null, L), lp, re);
@@ -483,7 +510,12 @@ export function render(node) {
     const nv = imVariantCount(node), wp = el("div", "imsb-wp");
     wp.style.cssText = `left:${iw + GAP + 6}px;width:${st.size.pw - 12}px;top:${Math.max(0, st.size.cells.box[first] - 34)}px`;
     for (const l of IM_LETTERS.slice(0, nv)) {
-      const b = el("button", null, nv === 1 ? "✎ Write all prompts" : `✎ Write all ${l.toUpperCase()}`);
+      const key = l === "a" ? "prompt" : `prompt_${l}`;
+      const anyFilled = rows.some((r) => String(r[key] || "").trim());
+      const label = anyFilled
+        ? (nv === 1 ? "↻ Regenerate all prompts" : `↻ Regenerate all ${l.toUpperCase()}`)
+        : (nv === 1 ? "✎ Generate all prompts" : `✎ Generate all ${l.toUpperCase()}`);
+      const b = el("button", null, label);
       b.title = l === "a" ? `Writes every prompt${nv > 1 ? " of column A" : ""} except the ✎ manual ones (typed by you)`
         : `Writes the empty ${l.toUpperCase()} prompts (an own take each); all filled: rewrites the whole column`;
       b.onpointerdown = (e) => e.stopPropagation();
@@ -565,22 +597,53 @@ export function addStoryboard(node) {
   bLoad.title = `Adds the chosen images below the last one (sorted by name, max ${MAX_IMAGES}). ` +
     "Select .txt files along with them: shark1.txt becomes the prompt of shark1.jpg (the film from that image on)";
   bLoad.onclick = async () => {
-    // user 2026-11-15: a prompt travels as a text file with the image's name (shark1.jpg + shark1.txt)
-    const all = await pickFiles(true, "image/*,.txt,text/plain");
-    const stem = (f) => f.name.replace(/\.[^.]*$/, "").toLowerCase();
-    const isTxt = (f) => /\.txt$/i.test(f.name);
-    const texts = new Map(await Promise.all(all.filter(isTxt).map(async (f) => [stem(f), (await f.text()).trim()])));
-    const files = all.filter((f) => !isTxt(f)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    const names = [], prompts = {};
-    for (const f of files.slice(0, MAX_IMAGES)) {
-      const nm = await uploadImage(f);
-      if (!nm) continue;
-      if (texts.get(stem(f))) prompts[names.length] = texts.get(stem(f));
-      names.push(nm);
+    if (bLoad.disabled) return;
+    bLoad.disabled = true;
+    try {
+      const all = await pickFiles(true, "image/*,.txt,text/plain");
+      if (!all.length) return;
+      const stem = (f) => f.name.replace(/\.[^.]*$/, "").toLowerCase();
+      const isTxt = (f) => /\.txt$/i.test(f.name);
+      const texts = new Map();
+      let unreadable = 0;
+      for (const f of all.filter(isTxt)) {
+        try {
+          texts.set(stem(f), (await f.text()).trim());
+        } catch {
+          unreadable++;
+        }
+      }
+      const files = all.filter((f) => !isTxt(f)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      const names = [], prompts = {};
+      let failed = 0;
+      for (const f of files.slice(0, MAX_IMAGES)) {
+        let name;
+        try {
+          name = await uploadImage(f);
+        } catch (error) {
+          console.warn("Infinite Movie: image upload failed", error);
+        }
+        if (!name) {
+          failed++;
+          continue;
+        }
+        const prompt = texts.get(stem(f));
+        if (prompt) prompts[names.length] = prompt;
+        names.push(name);
+      }
+      append(names, prompts);
+      const used = Object.keys(prompts).length;
+      const details = [];
+      if (failed) details.push(`${failed} image upload(s) failed`);
+      if (unreadable) details.push(`${unreadable} prompt file(s) could not be read`);
+      if (texts.size) details.push(`${used} of ${texts.size} prompt file(s) matched`);
+      if (details.length) fcReviewToast(details.join(" · "), failed || unreadable ? "#e68929" : "#888");
+    } catch (error) {
+      console.warn("Infinite Movie: Load Images failed", error);
+      fcReviewToast("Load Images failed. Try selecting the files again.", "#d93025");
+    } finally {
+      bLoad.disabled = false;
     }
-    append(names, prompts);
-    const used = Object.keys(prompts).length;
-    if (texts.size) fcReviewToast(`${used} prompt${used === 1 ? "" : "s"} loaded from .txt` + (texts.size > used ? `, ${texts.size - used} without a matching image` : ""), "#888");
   };
   const pbar = el("div", "imsb-pp");   // prompt writing progress (im_prompt_progress.js)
   pbar.appendChild(el("span"));

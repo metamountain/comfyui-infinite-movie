@@ -15,17 +15,17 @@ import { fcChooseRefreshAll } from "./im_cut_state.js";
 import { filmAspect, filmSquare } from "./im_viewer.js";
 
 const T = 30;        // node title bar
-const HEAD = 70;     // group header: title (32) + room for the node badge (#id …)
+const HEAD = 80;     // group header: title (32) + room for the node badge (#id …)
 const PAD = 20;      // margin left/right/bottom
 const GAP = 40;      // between groups
 const NGAP = 40;     // between nodes in a group
-const MINW = 420;    // minimum width of a group
+const MINW = 440;    // minimum width of a group
 // user 2026-11-15 ("graph and players maximised to the format, height variable, width fixed"): one fixed width for
 // every player column (Cut's preview + analysis, Even Motion, Upscale, GIF) - variants only widen Cut itself
 const PLAYER_W = 600;
 // user 2026-11-15 ("everything on a simple grid, no rounding errors"): every constant above is a multiple of R, node
 // sizes are rounded UP to it (csH), positions snapped - edges that should meet meet exactly.
-const R = 10;
+const R = 20;
 const up = (v) => Math.ceil(v / R) * R;
 const snap = (v) => Math.round(v / R) * R;
 const csH = (n) => up(n.computeSize()[1]);
@@ -74,6 +74,15 @@ function placeCol(nodes, side, help, x, y, w) {
   for (const n of nodes) { n.pos = [x + PAD, top + T]; top += T + n.size[1] + NGAP; }
 }
 
+function placeSettings(nodes, x, top, width) {
+  for (const n of nodes) {
+    n.size = [width, n.size[1]];
+    n.pos = [x, top + T];
+    top += T + n.size[1] + NGAP;
+  }
+  return top - NGAP;
+}
+
 // ---------------------------------------------------------------------------
 // Storyboard workflow (task 180): the graph has a Writer (no Director). Columns left to right
 // Settings | Writer | Artist, top flush, the image engine group below the Artist. Same group
@@ -82,6 +91,7 @@ function placeCol(nodes, side, help, x, y, w) {
 // ---------------------------------------------------------------------------
 
 const SB_ROLE_COLORS = { settings: "#8a6d3a", writer: "#6a4a8a", artist: "#3a8a7a", engine: "#5a4a8a" };   // film workflow roles
+const sbEngineOrder = new WeakMap();
 
 // A group per role title: reuse the existing one (idempotent), otherwise create it.
 function sbGroupOf(g, title, color) {
@@ -114,7 +124,15 @@ function engineColumns(g, ms, help, ex, top, maxH = Infinity) {
   };
   ms.forEach((n) => dep(n));
   const cols = [];
-  for (const n of [...ms].sort((a, b) => a.pos[1] - b.pos[1])) (cols[depth.get(n)] ||= []).push(n);
+  let ordered = [...ms].sort((a, b) => a.pos[1] - b.pos[1]);
+  if (Number.isFinite(maxH)) {
+    // Wrapped columns change y order. Reusing that output as the next input permutes the engine.
+    let order = sbEngineOrder.get(g);
+    if (!order) { order = new Map(ms.map((n, i) => [n.id, i])); sbEngineOrder.set(g, order); }
+    for (const n of ordered) if (!order.has(n.id)) order.set(n.id, order.size);
+    ordered.sort((a, b) => order.get(a.id) - order.get(b.id));
+  }
+  for (const n of ordered) (cols[depth.get(n)] ||= []).push(n);
   // maxH (storyboard, task 182): a column taller than maxH wraps into several columns side by side (8 reference
   // chains would otherwise stack into a tower); the film engine keeps one column per depth (maxH = Infinity).
   const used = [];
@@ -144,7 +162,7 @@ function fcStoryboardLayout(g, second = false) {
   for (const n of g._nodes || []) n.size = [up(n.size[0]), up(n.size[1])];
   const cls = (n) => n?.comfyClass || n?.type;
   const byType = (t) => (g._nodes || []).filter((n) => cls(n) === t);
-  const settings = byType("InfiniteMovieSettings");
+  const settings = [...byType("InfiniteMovieSettings"), ...byType("InfiniteMovieLLM"), ...byType("InfiniteMovieStoryPrompts")];
   const writers = byType("InfiniteMovieWriter");
   const artists = byType("InfiniteMovieArtist");
   if (!writers.length) return;
@@ -166,34 +184,73 @@ function fcStoryboardLayout(g, second = false) {
     const w = up(Math.max(MINW, ...nodes.map((n) => n.size[0] + 2 * PAD)));
     let ny = y + HEAD + T;
     if (help) { help.size = [w - 2 * PAD, HELP_H]; help.pos = [x + PAD, ny]; ny += HELP_H + NGAP + T; }
-    for (const n of nodes) { n.pos = [x + PAD, ny]; ny += T + n.size[1] + NGAP; }
-    const h = up(ny - NGAP - T - y + PAD);
+    let bottom;
+    if (nodes === settings) bottom = placeSettings(nodes, x + PAD, ny - T, w - 2 * PAD);
+    else {
+      for (const n of nodes) { n.pos = [x + PAD, ny]; ny += T + n.size[1] + NGAP; }
+      bottom = ny - NGAP - T;
+    }
+    const h = up(bottom - y + PAD);
     grp.pos = [x, y];
     grp.size = [w, h];
     grp.recomputeInsideNodes?.();
     return { grp, w, h };
   };
   const involved = [...settings, ...writers, ...artists, ...engineMembers];
-  const X0 = involved.length ? snap(Math.min(...involved.map((n) => n.pos[0]))) : 0;
-  const Y0 = involved.length ? snap(Math.min(...involved.map((n) => n.pos[1]))) : 0;
-  let x = X0, bottom = Y0;
+  // Anchor to the EXISTING group positions, not the node positions: placeCol puts the nodes INSIDE
+  // the groups offset by PAD/HEAD, so anchoring to the nodes would shift every node by (PAD, HEAD+T)
+  // on each re-layout - the debounced Writer/Artist re-layouts would drift the graph away. The film
+  // path anchors to its groups the same way (TOP/XR). Fall back to the node positions only when no
+  // group exists yet (the very first layout of a fresh graph).
+  const roleGroups = (g._groups || []).filter((gr) => /^\d · /.test(gr.title || ""));
+  const X0 = roleGroups.length ? snap(Math.min(...roleGroups.map((gr) => gr.pos[0])))
+    : (involved.length ? snap(Math.min(...involved.map((n) => n.pos[0]))) : 0);
+  const Y0 = roleGroups.length ? snap(Math.min(...roleGroups.map((gr) => gr.pos[1])))
+    : (involved.length ? snap(Math.min(...involved.map((n) => n.pos[1]))) : 0);
+  // 0 · Engine(s) on TOP (identical to Infinite Movie.json), then 1 · Settings | 2 · Writer | 3 · Artist in ONE row below.
+  let rowY = Y0;
+  if (engineMembers.length) {
+    const engineGroups = (g._groups || []).filter((gr) => !/^[123] · /.test(gr.title || "") && /engine/i.test(gr.title || ""));
+    let ey = Y0;
+    if (engineGroups.length > 1) {
+      const assigned = new Set();
+      const buckets = engineGroups.map((gr) => {
+        gr.recomputeInsideNodes?.();
+        const mem = (gr._nodes || []).filter((n) => !pack.has(n) && !isNote(n) && !assigned.has(n));
+        for (const n of mem) assigned.add(n);
+        return { grp: gr, mem };
+      });
+      const rest = engineMembers.filter((n) => !assigned.has(n));
+      if (rest.length) buckets[0].mem.push(...rest);
+      for (const { grp, mem } of buckets) {
+        if (!mem.length) continue;
+        const help = helpFor(grp.title || "0 · Image Engine");
+        if (help) help.size = [MINW - 2 * PAD, HELP_H];
+        const { w, h } = engineColumns(g, mem, help, X0, ey, 600);
+        grp.pos = [X0, ey];
+        grp.size = [up(w), up(h)];
+        grp.recomputeInsideNodes?.();
+        ey += up(h) + GAP;
+      }
+      rowY = ey;
+    } else {
+      const title = "0 · Image Engine", grp = sbGroupOf(g, title, SB_ROLE_COLORS.engine), help = helpFor(title);
+      if (help) help.size = [MINW - 2 * PAD, HELP_H];
+      const { w, h } = engineColumns(g, engineMembers, help, X0, ey, 600);
+      grp.pos = [X0, ey];
+      grp.size = [up(w), up(h)];
+      grp.recomputeInsideNodes?.();
+      rowY = ey + up(h) + GAP;
+    }
+  }
+  let x = X0;
   for (const [title, color, nodes] of [
     ["1 · Settings", SB_ROLE_COLORS.settings, settings],
     ["2 · Writer", SB_ROLE_COLORS.writer, writers],
     ["3 · Artist", SB_ROLE_COLORS.artist, artists],
   ]) {
-    const c = placeCol(title, color, nodes, x, Y0);
-    if (c) { x += c.w + GAP; bottom = Math.max(bottom, Y0 + c.h); }
-  }
-  // Engine (task 182, user: "build it yourself"): below the row, left-aligned with Settings, nodes in data-flow
-  // columns like the film engine (wide and flat instead of one tall tower), its help on the left.
-  if (engineMembers.length) {
-    const title = "0 · Image Engine", grp = sbGroupOf(g, title, SB_ROLE_COLORS.engine), help = helpFor(title);
-    if (help) help.size = [MINW - 2 * PAD, HELP_H];
-    const ey = bottom + GAP, { w, h } = engineColumns(g, engineMembers, help, X0, ey, 600);
-    grp.pos = [X0, ey];
-    grp.size = [up(w), up(h)];
-    grp.recomputeInsideNodes?.();
+    const c = placeCol(title, color, nodes, x, rowY);
+    if (c) { x += c.w + GAP; }
   }
   // Grid: every node and group position on R (sizes are already multiples of R).
   for (const n of g._nodes || []) { n.pos = [snap(n.pos[0]), snap(n.pos[1])]; n.size = [up(n.size[0]), up(n.size[1])]; }
@@ -218,7 +275,7 @@ export function fcWorkflowLayout(director, second = false) {
   const groups = g._groups || [];
   const engines = groups.filter(isEngineGroup);
   // Core nodes NEVER belong to the engine, even if they currently sit over an engine group.
-  const CORE = new Set(["InfiniteMovieSettings", "InfiniteMovieStoryMode", "InfiniteMovieStyle", "InfiniteMovieRender",
+  const CORE = new Set(["InfiniteMovieSettings", "InfiniteMovieLLM", "InfiniteMovieStoryPrompts", "InfiniteMovieStyle", "InfiniteMovieRender",
     "InfiniteMovieChooser", "InfiniteMovieAssemble", "InfiniteMovieFilm"]);
   const allNotes = (g._nodes || []).filter(isNote);
   const engineHelp = engines.map((e) => allNotes.find((n) => isHelp(n) && helpFits(n, e)) || null);
@@ -279,12 +336,12 @@ export function fcWorkflowLayout(director, second = false) {
   if (cutFilms.length) for (const a of cutAnas) { a.properties ||= {}; a.properties.im_sq = filmSquare(cutFilms[0], 0); a.properties.im_ar = filmAspect(cutFilms[0]); }
   for (const f of [...cutFilms, ...asmFilms, ...upFilms, ...cutAnas]) f.size = [inner678, csH(f)];
   // ONE row, order = numbers 2…7
-  // 2026-11-11: help note "Story Mode …" sits right under the Story Mode node (not with the README)
-  const storyHelp = byType("InfiniteMovieStoryMode").length ? allNotes.filter((n) => /story mode/i.test(n.title || "")) : [];
+  // 2026-11-11 (213: the split Story Mode node): help note "Story Mode …" sits right under the Story Prompts node (not with the README)
+  const storyHelp = byType("InfiniteMovieStoryPrompts").length ? allNotes.filter((n) => /story mode/i.test(n.title || "")) : [];
   const SET = 0, DIR = 1, CUT = 2;   // row indices
   const row = [
     // 124c: the storyboard lives in the Director - prompt writing settings (Style, Story Mode) join Settings
-    [G(/settings/i), [...byType("InfiniteMovieSettings"), ...byType("InfiniteMovieStyle"), ...byType("InfiniteMovieStoryMode"), ...storyHelp]],
+    [G(/settings/i), [...byType("InfiniteMovieSettings"), ...byType("InfiniteMovieLLM"), ...byType("InfiniteMovieStoryPrompts"), ...byType("InfiniteMovieStyle"), ...storyHelp]],
     [G(/director/i), [director]],
     // user 2026-11-13 ("widen 6, double it - the bottom edge of the 4 images is the bottom edge"): Cut and its preview
     // side by side, so group 6 is no taller than the image column
@@ -342,46 +399,27 @@ export function fcWorkflowLayout(director, second = false) {
   // user 2026-11-15 ("1 2 3 as wide as 3, spread better"): Settings, Director and Cut share one width = the widest
   // of them; Cut keeps its node on the left and its preview column on the right edge.
   // natural widths, not the last layout's (the nodes were stretched to U before - that would only ever grow)
+  // Keep each group at its own tight natural width (Settings stays compact, Director/Cut keep their board width).
   const natW = (k) => Math.max(MINW, ...row[k][1].filter((n) => !isHelp(n)).map((n) =>
     (n === director && n._imsb?.size?.w) || n.computeSize?.()[0] || n.size[0]).map((w) => w + 2 * PAD));
-  const U = up(Math.max(inner678 + 2 * PAD, natW(SET), natW(DIR), row[CUT][0] ? sizes[CUT][0] : 0));
-  for (const k of [SET, DIR]) {
-    sizes[k][0] = U;
-    for (const n of row[k][1]) if (!isHelp(n)) n.size = [U - 2 * PAD, n.size[1]];
-  }
-  if (row[CUT][0]) sizes[CUT][0] = U;
-  // Cut group: no fixed module width (user 2026-11-15: "close the gap, dynamic with variants") - Cut + PAD + the
-  // preview column, so it grows and shrinks with Cut's variant columns
-  // user 2026-11-13 ("1 wider"): the engine on top spans Settings + Director (2U + GAP); help stays on the left
-  for (const [k, e] of engines.entries()) {
-    if (engines.length !== 1) break;
-    const w = Math.max(e.size[0], 2 * U + GAP);
-    e.size = [w, e.size[1]];
-  }
+  sizes[SET][0] = up(natW(SET));
+  sizes[DIR][0] = up(natW(DIR));
+  for (const n of row[DIR][1]) if (!isHelp(n)) n.size = [sizes[DIR][0] - 2 * PAD, n.size[1]];
+  if (row[CUT][0]) sizes[CUT][0] = up(Math.max(MINW, sizes[CUT][0]));
   row.forEach((_, k) => { const h = rowHelp[k]; if (h) h.size = [sizes[k][0] - 2 * PAD, HH]; });
   let x = X0;
   row.forEach(([grp, ns, side], k) => {
     if (!ns.length && !grp) return;
-    placeCol(ns, side, rowHelp[k], x, Y, sizes[k][0]);
+    if (k === SET && ns.length) {
+      const help = rowHelp[k];
+      if (help) help.pos = [x + PAD, Y + HEAD + T];
+      const bottom = placeSettings(ns, x + PAD, Y + HEAD + helpH(help), sizes[k][0] - 2 * PAD);
+      sizes[k][1] = bottom - Y + PAD;
+    } else placeCol(ns, side, rowHelp[k], x, Y, sizes[k][0]);
     if (grp) grp.pos = [x, Y];
     x += sizes[k][0] + GAP;
   });
 
-  // user 2026-11-13 ("the bottom edge of the images is the bottom edge"): if the Settings column (Story Mode with its
-  // big text fields) reaches lower than the Director's storyboard, Story Mode gets shorter (min 400) instead of the
-  // row taller.
-  const story = byType("InfiniteMovieStoryMode")[0];
-  if (story && row[SET][0]) {
-    const bDir = director.pos[1] + director.size[1];
-    const bSet = Math.max(...row[SET][1].map((n) => n.pos[1] + n.size[1]));
-    if (bSet > bDir) {
-      // never below its own minimum: the frontend grows a node back to computeSize() after the layout and the
-      // help note below would then cover it
-      story.size = [story.size[0], Math.max(400, csH(story), story.size[1] - (bSet - bDir))];
-      sizes[SET] = [sizes[SET][0], colSize(row[SET][1], row[SET][2], rowHelp[SET])[1]];
-      placeCol(row[SET][1], row[SET][2], rowHelp[SET], row[SET][0].pos[0], Y, sizes[SET][0]);
-    }
-  }
   // user 2026-11-13 ("Director and Cut as tall as the layout allows, content as big as possible"): first both at
   // their natural height (so they never make the row taller), they grow to the group bottom after H123 is known.
   for (const n of [director, ...cut]) {
@@ -420,12 +458,15 @@ export function fcWorkflowLayout(director, second = false) {
     for (const n of gifNodes) { n.size = [inner678, n.size[1]]; n.size = [inner678, csH(n)]; }
     gifNeed = HEAD + helpH(gifHelp) + gifNodes.reduce((s, n) => s + T + n.size[1] + NGAP, 0) + PAD;
   }
-  // user 2026-11-15 ("width!"): the players keep their full-width size, the groups grow with them. Groups 4-6 share
-  // one height; Cut's preview ends level with their players, so 1-3 are at least that tall.
-  const H456 = up(Math.max(sizes[3][1], upNeed, gifNeed, bottom123 - Y + PAD));
-  placeCutCol(Y + H456 - PAD);   // Cut's preview level with the players behind
-  const H123 = up(Math.max(sizes[SET][1], sizes[DIR][1], sizes[CUT][1], bottom123 - Y + PAD, oneCol ? H456 : 0));
-  row.forEach(([grp, ns], k) => { if (grp && (ns.length || grp)) grp.size = [sizes[k][0], k <= CUT ? H123 : H456]; });
+  // Tight per-group height (no empty vertical space in Settings, Even Motion, Upscale, or GIF).
+  const H456 = up(Math.max(sizes[3][1], upNeed, gifNeed));
+  placeCutCol();
+  const H123 = up(Math.max(sizes[DIR][1], sizes[CUT][1], bottom123 - Y + PAD));
+  row.forEach(([grp, ns], k) => {
+    if (!grp) return;
+    const h = k === SET ? sizes[SET][1] : (k <= CUT ? H123 : sizes[k][1]);
+    grp.size = [sizes[k][0], up(h)];
+  });
   // Film player(s) of 6 and 7 sit at the bottom edge of their group (user: "films at the bottom"); 6 is 1-3 tall, 7 is 4-6 tall
   for (const [fs, hh] of [[cutFilms.length === 1 && cut.length ? [] : cutFilms, H123], [asmFilms, H456]]) { let b = Y + hh - PAD; for (const f of [...fs].reverse()) { f.pos = [f.pos[0], b - f.size[1]]; b -= T + f.size[1] + NGAP; } }
   // user 2026-11-13 ("never collapse the graph, always open"): Even Motion reaches down to its Film player, so its
@@ -460,12 +501,12 @@ export function fcWorkflowLayout(director, second = false) {
     // user 2026-11-13 ("make the gif node big"): settings start under the help, the (last) GIF node is stretched to the
     // bottom edge - its preview sits at the bottom of the node, level with the Film players
     let gy = Y + HEAD + helpH(gifHelp) + T;
-    gifNodes.forEach((n, k) => {
-      if (k === gifNodes.length - 1) n.size = [inner678, Math.max(n.size[1], Y + H456 - PAD - gy)];
+    gifNodes.forEach((n) => {
+      n.size = [inner678, csH(n)];
       n.pos = [gx + PAD, gy]; gy += n.size[1] + NGAP + T;
     });
     gifGrp.pos = [gx, Y];
-    gifGrp.size = [w, H456];
+    gifGrp.size = [w, up(gifNeed)];
   }
 
   // README at the front without a group: title bar level with the group tops, the last note reaches the group bottom
@@ -484,6 +525,15 @@ export function fcWorkflowLayout(director, second = false) {
   // Second pass: newly created nodes only get their real height after the
   // first draw - without re-measuring they overlap.
   if (!second) setTimeout(() => fcWorkflowLayout(director, true), 250);
+}
+
+// Debounced re-layout (task 196): the Writer/Artist boards call this when their node size
+// actually changes. One pending call at a time; fcWorkflowLayout routes by graph content,
+// so the film path below stays untouched.
+let _layoutTimer = null;
+export function fcScheduleLayout() {
+  if (_layoutTimer) clearTimeout(_layoutTimer);
+  _layoutTimer = setTimeout(() => { _layoutTimer = null; fcWorkflowLayout(); }, 300);
 }
 
 // Test hook (tools/sb_layout_test.py): the storyboard workflow has no AUTO LAYOUT button

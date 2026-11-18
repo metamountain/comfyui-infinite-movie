@@ -303,6 +303,6 @@ app.registerExtension({
 export const IM_ROLE_COLORS = {
   InfiniteMovieAutoPrompt: ["#232", "#353"],
   InfiniteMovieStyle: ["#232", "#353"],
-  InfiniteMovieEngineIn: ["#233", "#355"],
-  InfiniteMovieEngineOut: ["#233", "#355"],
+  InfiniteStoryEngineStart: ["#233", "#355"],
+  InfiniteStoryEngineResult: ["#233", "#355"],
 };

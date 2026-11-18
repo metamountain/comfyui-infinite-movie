@@ -1,17 +1,30 @@
-"""Infinite Movie · Artist (174b/174c): renders the pending images of the storyboard plan
-with the image engine (FLUX.2 Klein, 0-8 reference images) into
-<output>/Infinite Movie/Storyboards/<title>/work/ as <id>_<seed>.png. The export route
-(POST /infinite_movie/artist/export) writes the picked scene PNGs + transition TXTs, the
-cast, all variants and plan.json (work/) to <folder>/Storyboards/<title>/.
+"""Infinite Movie · Artist (174b/174c/213-P2): renders the explicit render requests of
+the storyboard plan (plan["pending_requests"], one per requested image slot) with the
+image engine (FLUX.2 Klein, 0-8 reference images) into
+<output>/Infinite Movie/Storyboards/<project key>/work/ as <item>_<slot>_<seed>.png.
+The work folder is keyed by the stable plan.project_key (independent of the mutable
+title; legacy plans without a key fall back to the title). The variant records only
+gain the file on the completion event (sbgen) after the actual save - the plan output
+carries the planned target in the request (planned_file), never in the variant.
 
-The Artist sits after the Writer (the plan travels over sync, the plan input wins).
-It renders every cast item and scene whose picked variant has an empty file
-(contract v1: "Leeres file = Render-Auftrag") and returns the scene images, the
-updated plan and the project folder. The expanded graph (enable_expand) adds one
-engine job per pending image: the template comes from the connected image engine
-group (image_engine.image_template), the refs are links to the save nodes of jobs
-of this run, ArtistLoad nodes for rendered variants, or ArtistLoad nodes for rendered variants. A closer/wider edit takes ref_1 = Prep(Load(own scene)). The internal nodes
-(Load/Prep/Save) are in the extension list only so /object_info knows them.
+The export route (POST /infinite_movie/artist/export) writes the picked scene PNGs +
+transition TXTs, the cast, all variants and plan.json (work/) to
+<folder>/Storyboards/<title>/ (a relative folder stays under the output directory, an
+explicitly chosen absolute folder is used as is). The save-as route
+(POST /infinite_movie/artist/save_as) copies one work PNG to a user-chosen path via
+the native Windows SaveFileDialog (local callers only). The upload route
+(POST /infinite_movie/artist/asset/upload, multipart project_key/asset_id/image)
+decodes one PNG/JPEG/WebP and writes it as an RGB/RGBA PNG into the project work
+folder (CPU only, atomic, local callers only).
+
+The Artist sits after the Writer (the plan travels over sync, the plan input wins)
+and returns the plan and the project folder. The expanded graph (enable_expand)
+adds one engine job per requested slot: the template comes from the single active
+image engine (image_engine.image_template_auto), the refs link to the save node of
+this run's request for the picked slot of the referenced item or to ArtistLoad nodes
+of rendered variants. A closer/wider edit takes ref_1 = Prep(Load(chosen base image)).
+The internal nodes (Load/Prep/Save) are in the extension list only so /object_info
+knows them.
 """
 
 from __future__ import annotations
@@ -21,19 +34,21 @@ import json
 import os
 import re
 import shutil
+import uuid
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 from PIL import Image
 from comfy_api.latest import io
-from comfy_execution.graph_utils import is_link
 
 from . import story_writer
-from .artist_graph import _batch_link, _dp_dict, _last_rendered_file, _picked_variant, _ref_link, build_artist_graph
-from .image_engine import DEFAULT_SEED, image_template
+from .artist_graph import _dp_dict, _picked_variant, build_artist_graph
+from .artist_jobs import snapshot_jobs
+from .image_engine import image_template_auto
+from .media import win_save_dialog
 from .nodes import SYNC
-from .settings_nodes import SETTINGS, get_setting, resolve_size
+from .settings_nodes import SETTINGS, _own_addresses, get_setting, resolve_size
 from .writer_nodes import _parse_plan
 
 ARTIST_DIR = "Infinite Movie/Storyboards"
@@ -59,8 +74,30 @@ def project_dir(title: str) -> str:
 
 
 def work_dir(title: str) -> str:
-    """project_dir/work - one PNG per variant (<id>_<seed>.png)."""
+    """project_dir/work - one PNG per variant (legacy: <id>_<seed>.png)."""
     return os.path.join(project_dir(title), "work")
+
+
+_PROJECT_KEY_RE = re.compile(r"^[0-9a-f]{12}$")
+
+
+def _clean_key(project_key: str) -> str:
+    """A valid project key (12 lowercase hex chars); anything else is rejected."""
+    key = str(project_key or "").strip().lower()
+    if not _PROJECT_KEY_RE.match(key):
+        raise ValueError(f"InfiniteMovieArtist: the project key is invalid: {project_key!r}")
+    return key
+
+
+def project_dir_for_key(project_key: str) -> str:
+    """<output>/<ARTIST_DIR>/<project key> (the storyboard project folder, keyed by the
+    stable plan.project_key - independent of the mutable title)."""
+    return os.path.join(_output_root(), ARTIST_DIR, _clean_key(project_key))
+
+
+def work_dir_for_key(project_key: str) -> str:
+    """project_dir_for_key/work - one PNG per variant (<item>_<slot>_<seed>.png)."""
+    return os.path.join(project_dir_for_key(project_key), "work")
 
 
 def image_size(settings) -> tuple[int, int]:
@@ -79,12 +116,15 @@ def image_size(settings) -> tuple[int, int]:
 
 # Export (174c)
 
-def export_plan(plan, folder) -> str:
+def export_plan(plan, folder, project_key: str = "") -> str:
     """Export the storyboard to <folder>/Storyboards/<title>/: <title>_NN.png (the picked
-    scene variant, two digits) + <title>_NN.txt (the transition, none for the last scene);
-    the cast, all variants and plan.json go to work/. Same-named files are replaced, nothing
-    else is deleted. folder (the settings output folder) must stay under the output directory
-    (no '..'). Returns the exported project folder."""
+    scene variant, two digits) + <title>_NN.txt (the scene's transition/action prompt when
+    nonempty - including the last scene, 193); the cast, all variants and plan.json go to
+    work/. Same-named files are replaced, nothing else is deleted. The source work folder
+    is keyed by the project key when given (otherwise the title, legacy). folder (the
+    settings output folder) follows film_folder: a relative folder stays under the output
+    directory (no '..'), an explicitly chosen absolute folder is used as is. Returns the
+    exported project folder."""
     d = _parse_plan(plan)
     if d is None:
         raise ValueError("InfiniteMovieArtist: no plan")
@@ -95,17 +135,17 @@ def export_plan(plan, folder) -> str:
             raise ValueError("InfiniteMovieArtist: folder must not contain '..'")
         if not os.path.isabs(base):
             base = os.path.join(root, base)
-        else:
-            from .media import _inside
-            if not _inside(base, root):
-                raise ValueError("InfiniteMovieArtist: folder must stay under the output directory")
     else:
         base = root
     title = str(d.get("title") or "").strip() or " ".join(str(d.get("story") or "").split()[:3])
     title = _clean_title(title)
     dest = os.path.join(base, "Storyboards", title)
     dest_work = os.path.join(dest, "work")
-    src_work = work_dir(str(d.get("title") or "").strip())
+    key = str(project_key or "").strip()
+    if key:
+        src_work = work_dir_for_key(key)
+    else:
+        src_work = work_dir(str(d.get("title") or "").strip())
     os.makedirs(dest_work, exist_ok=True)
 
     def _copy(name, dst):
@@ -119,7 +159,7 @@ def export_plan(plan, folder) -> str:
         f = str(_picked_variant(s).get("file") or "").strip()
         if f:
             _copy(f, os.path.join(dest, f"{title}_{i:02d}.png"))
-        if i < len(scenes) and str(s.get("transition") or "").strip():
+        if str(s.get("transition") or "").strip():
             with open(os.path.join(dest, f"{title}_{i:02d}.txt"), "w", encoding="utf-8") as fh:
                 fh.write(str(s["transition"]).strip() + "\n")
     for c in (d.get("cast") or []):
@@ -134,122 +174,73 @@ def export_plan(plan, folder) -> str:
     return dest
 
 
-# Plan helpers (contract v1)
+# Save As (201)
 
-def _item_by_id(plan: dict, item_id: str):
-    """The cast item or scene with the given id (None when absent)."""
-    for c in (plan.get("cast") or []):
-        if isinstance(c, dict) and str(c.get("id") or "") == str(item_id):
-            return c
-    for s in (plan.get("scenes") or []):
-        if isinstance(s, dict) and str(s.get("id") or "") == str(item_id):
-            return s
-    return None
-
-
-def _scene_op(scene: dict) -> str:
-    """The render op of a scene: t2i (no refs), closer/wider (the edit field is the keyword), edit."""
-    refs = [str(r) for r in (scene.get("refs") or [])]
-    if not refs:
-        return "t2i"
-    edit = str(scene.get("edit") or "").strip().lower()
-    if edit in ("closer", "wider"):
-        return edit
-    return "edit"
-
-
-def _topo_order(pending: dict) -> list[str]:
-    """Stable topological order: a scene comes after the pending scenes it refs; a cycle -> ValueError."""
-    ids = set(pending)
-    indeg = {sid: 0 for sid in ids}
-    dependents = {sid: [] for sid in ids}
-    for sid, (k, s) in pending.items():
-        for r in (s.get("refs") or []):
-            r = str(r)
-            if r in ids:
-                indeg[sid] += 1
-                dependents[r].append(sid)
-    order = []
-    remaining = dict(pending)
-    while remaining:
-        pick = next((sid for sid in remaining if indeg[sid] == 0), None)
-        if pick is None:
-            stuck = ", ".join(sid for sid in remaining if indeg[sid] > 0)
-            raise ValueError(f"InfiniteMovieArtist: reference cycle in the plan: {stuck}")
-        order.append(pick)
-        del remaining[pick]
-        for d in dependents[pick]:
-            indeg[d] -= 1
-    return order
+def resolve_save_source(title: str, file, project_key: str = "") -> str:
+    """The source of a save-as: an existing PNG inside the project work folder (keyed by
+    the project key when given, otherwise by the title, legacy). The file must be a plain
+    file name (no separators, no absolute path, no '..'); anything else is rejected.
+    Returns the absolute source path. Raises ValueError on a bad name, FileNotFoundError
+    when the file is missing."""
+    raw = str(file or "").strip().replace("\\", "/")
+    if not raw:
+        raise ValueError("InfiniteMovieArtist: the save source file is empty")
+    if os.path.isabs(raw) or "/" in raw:
+        raise ValueError("InfiniteMovieArtist: the save source must be a plain file name (no path)")
+    name = os.path.basename(raw)
+    if not name.lower().endswith(".png"):
+        raise ValueError(f"InfiniteMovieArtist: the save source must be a PNG file: {name}")
+    key = str(project_key or "").strip()
+    if key:
+        wd = os.path.abspath(work_dir_for_key(key))
+    else:
+        wd = os.path.abspath(work_dir(title))
+    src = os.path.abspath(os.path.join(wd, name))
+    if not src.startswith(wd + os.sep):
+        raise ValueError("InfiniteMovieArtist: the save source must stay inside the project work folder")
+    if not os.path.isfile(src):
+        raise FileNotFoundError(f"InfiniteMovieArtist: no such image in the work folder: {name}")
+    return src
 
 
-def pending_jobs(plan: dict) -> list[dict]:
-    """Every cast item and scene whose picked (or last) variant has file == "" as a render
-    job. Order: cast first (list order), then the scenes topologically by refs (a ref to a
-    pending item comes first); a cycle -> ValueError. job = {"id", "seed", "prompt", "refs",
-    "op", "file"} - the seed is the variant seed (0 -> DEFAULT_SEED + job index)."""
-    cast = [c for c in (plan.get("cast") or []) if isinstance(c, dict)]
-    scenes = [s for s in story_writer._scenes(plan) if isinstance(s, dict)]
-
-    jobs = []
-    for c in cast:
-        if str(_picked_variant(c).get("file") or "").strip():
-            continue
-        jobs.append({"id": str(c.get("id") or ""), "seed": 0,
-                     "prompt": str(c.get("look") or "").strip(),
-                     "refs": [str(r) for r in (c.get("refs") or [])],
-                     "op": "t2i", "file": ""})
-
-    pending = {}
-    for k, s in enumerate(scenes):
-        if str(_picked_variant(s).get("file") or "").strip():
-            continue
-        pending[str(s.get("id") or "")] = (k, s)
-    for sid in _topo_order(pending):
-        k, s = pending[sid]
-        op = _scene_op(s)
-        prompt = str(s.get("edit") or "").strip() if op != "t2i" else story_writer.image_prompt(plan, k)
-        jobs.append({"id": sid, "seed": 0, "prompt": prompt,
-                     "refs": [str(r) for r in (s.get("refs") or [])],
-                     "op": op, "file": ""})
-
-    for i, job in enumerate(jobs):
-        item = _item_by_id(plan, job["id"])
-        seed = 0
-        if item is not None:
-            try:
-                seed = int(_picked_variant(item).get("seed") or 0)
-            except (TypeError, ValueError):
-                seed = 0
-        if seed == 0:
-            seed = DEFAULT_SEED + i
-        job["seed"] = seed
-        job["file"] = f"{job['id']}_{seed}.png"
-    return jobs
+def _win_save_dialog(start_dir: str, name: str) -> str:
+    """The native Windows SaveFileDialog (GetSaveFileNameW) in a child process, starting in
+    start_dir with name pre-filled (PNG filter). '' = cancelled."""
+    return win_save_dialog(start_dir, name, title="Save storyboard image",
+                           file_filter="PNG images (*.png)|*.png", default_ext="png")
 
 
-def assign_files(plan: dict, jobs: list[dict]) -> dict:
-    """Deep copy of the plan with each job's file name written into the picked variant
-    (variants[pick]["file"] = job["file"]; a missing picked variant is appended)."""
-    out = copy.deepcopy(plan)
-    for job in jobs:
-        item = _item_by_id(out, job["id"])
-        if item is None:
-            continue
-        variants = item.get("variants")
-        if not isinstance(variants, list):
-            variants = []
-            item["variants"] = variants
-        try:
-            pick = int(item.get("pick") or 0)
-        except (TypeError, ValueError):
-            pick = 0
-        if 0 <= pick < len(variants):
-            variants[pick]["file"] = job["file"]
-        else:
-            variants.append({"file": job["file"], "seed": job["seed"], "score": "", "note": ""})
-            item["pick"] = len(variants) - 1
-    return out
+def save_as_png(title: str, file, start_dir: str = "", suggested_name: str = "",
+                dialog=None, project_key: str = "") -> dict:
+    """The save-as core (synchronous, testable): the source must be an existing PNG inside
+    the project work folder (keyed by the project key when given, otherwise by the title,
+    legacy); the native SaveFileDialog (dialog(start, name), '' = cancelled) picks the
+    destination; the source is copied there with shutil.copy2 (no re-compression).
+    Returns {"ok": True, "path": <chosen>} or {"ok": True, "cancelled": True}. Raises
+    ValueError on a bad input, FileNotFoundError on a missing source, RuntimeError/OSError
+    when the dialog or the copy fails."""
+    if dialog is None:
+        dialog = _win_save_dialog
+    src = resolve_save_source(title, file, project_key)
+    start = str(start_dir or "").strip()
+    if not start or not os.path.isdir(start):
+        start = os.path.dirname(src)
+    name = os.path.basename(str(suggested_name or "").strip().replace("\\", "/"))
+    if not name:
+        name = os.path.basename(src)
+    dest = dialog(start, name)
+    if not dest:
+        return {"ok": True, "cancelled": True}
+    dest = os.path.abspath(dest)
+    if dest != src:
+        shutil.copy2(src, dest)
+    return {"ok": True, "path": dest}
+
+
+def _save_as_local(remote: str) -> bool:
+    """The save-as route is only for a browser on the ComfyUI computer (the dialog opens
+    there) and only on Windows."""
+    return os.name == "nt" and (remote or "") in _own_addresses()
 
 
 # Internal nodes
@@ -337,8 +328,11 @@ class InfiniteMovieArtistPrep(io.ComfyNode):
 
 
 class InfiniteMovieArtistSave(io.ComfyNode):
-    """Internal: saves the image as a PNG at the exact path (the folder is created) and
-    passes it on, reporting the file name to the UI (sbgen)."""
+    """Internal: saves the image as a PNG at the exact path (the folder is created,
+    atomic write) and passes it on. Only after the successful save it reports the
+    completion to the UI (sbgen): the file name plus the completion metadata (meta,
+    JSON) - the plan gains the file only on this event, a failure leaves the previous
+    file untouched and emits nothing."""
 
     @classmethod
     def define_schema(cls):
@@ -349,17 +343,20 @@ class InfiniteMovieArtistSave(io.ComfyNode):
             category="Infinite Movie/internal",
             is_output_node=True,
             description="Saves the image as a PNG at the exact path (the folder is "
-                        "created) and passes it on.",
+                        "created, atomic) and reports the completion (sbgen) after the save.",
             inputs=[
                 io.Image.Input("image"),
                 io.String.Input("path", force_input=True,
                                 tooltip="The exact PNG path (the folder is created)."),
+                io.String.Input("meta", default="", force_input=True,
+                                tooltip="The completion metadata as JSON (project key, "
+                                        "request/item/variant ids, source signature, seed)."),
             ],
             outputs=[io.Image.Output("image")],
         )
 
     @classmethod
-    def execute(cls, image, path=""):
+    def execute(cls, image, path="", meta=""):
         p = str(path or "").strip()
         if not p:
             raise ValueError("InfiniteMovieArtistSave: empty path")
@@ -369,27 +366,49 @@ class InfiniteMovieArtistSave(io.ComfyNode):
         if folder:
             os.makedirs(folder, exist_ok=True)
         t = image.clamp(0, 1).mul(255).round().to(torch.uint8).cpu().numpy()
-        Image.fromarray(t[0]).save(p, format="PNG")
-        return io.NodeOutput(image, ui={"sbgen": [{"file": os.path.basename(p)}]})
+        # atomic: a failed save leaves the previous file untouched
+        tmp = f"{p}.tmp-{uuid.uuid4().hex[:8]}"
+        try:
+            Image.fromarray(t[0]).save(tmp, format="PNG")
+            os.replace(tmp, p)
+        except Exception:
+            try:
+                if os.path.isfile(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        entry = {"file": os.path.basename(p)}
+        m = str(meta or "").strip()
+        if m:
+            try:
+                parsed = json.loads(m)
+                if isinstance(parsed, dict):
+                    entry.update(parsed)
+            except (ValueError, TypeError):
+                pass  # a bad meta must not fake a completion without metadata
+        return io.NodeOutput(image, ui={"sbgen": [entry]})
 
 
 # Node: InfiniteMovieArtist
 
 class InfiniteMovieArtist(io.ComfyNode):
-    """The Artist: renders every pending image of the storyboard plan (cast first,
-    then the scenes topologically by refs) with the image engine into
-    <output>/Infinite Movie/Storyboards/<title>/work/ and returns the scene images,
-    the updated plan and the project folder."""
+    """The Artist: renders the explicit render requests of the storyboard plan
+    (plan["pending_requests"], one engine job per requested image slot) with the image
+    engine into <output>/Infinite Movie/Storyboards/<project key>/work/ and returns the
+    plan (the planned target in each request, the variant files only on the completion
+    event after the actual save) and the project folder."""
 
     @classmethod
     def define_schema(cls):
         return io.Schema(
             node_id="InfiniteMovieArtist",
-            display_name="Artist · Infinite Movie",
+            display_name="Infinite Storyboard · Artist",
             search_aliases=["infinite movie", "infinite_movie", "artist", "storyboard", "images", "cast"],
             category="Infinite Movie/1 Story",
-            description="Renders the pending images of the storyboard plan (cast first, then the scenes "
-                        "topologically by refs) with the image engine and writes the file names into the plan.",
+            description="Renders the explicit render requests of the storyboard plan (one engine job "
+                        "per requested image slot) with the image engine; the variant files are written "
+                        "into the plan only on the completion event after the actual save.",
             is_output_node=True,
             enable_expand=True,
             inputs=[
@@ -398,21 +417,25 @@ class InfiniteMovieArtist(io.ComfyNode):
                            tooltip="From the Writer (the plan and the settings). The plan/settings inputs win when set."),
                 SETTINGS.Input("settings", optional=True, display_name="settings",
                                tooltip="Settings chain (aspect, long side). Without it the built-in defaults apply."),
+                # 218: lazy: the image edit engine chain is not executed as an input - the
+                # Artist reads the wiring from the dynprompt (image_engine.image_template_auto).
+                # Unconnected = the single non-muted Engine Image Edit Out (or the implicit engine).
+                io.Custom("INFINITE_IMAGE_ENGINE").Input("image_engine", optional=True, lazy=True,
+                                                        display_name="image_engine",
+                                                        tooltip="Engine Image Edit Out of the image edit engine to use "
+                                                                "(optional). Unconnected: the single non-muted engine."),
                 io.String.Input("plan", force_input=True, display_name="plan",
                                 tooltip="The storyboard plan as JSON (contract v1)."),
-                # lazy: the engine group is not executed as an input - the Artist reads it from the
-                # dynprompt (image_engine.image_template). Unconnected = the single active group.
-                io.String.Input("engine", force_input=True, lazy=True, optional=True, display_name="engine",
-                                tooltip="The Image Engine In of the engine group to use. Unconnected: the single active one."),
+                io.Int.Input("image_variants", default=1, min=1, max=4, optional=True,
+                             tooltip="Number of image variants rendered per scene (1-4)."),
             ],
             outputs=[
-                # Most important output on top (task 174b), then the plan and the folder.
-                io.Image.Output("images", display_name="images",
-                                tooltip="The rendered scene images (job order; the picked ones when nothing is pending)."),
+                # The plan on top (most important output, task 174b), then the folder.
                 io.String.Output("plan", display_name="plan",
-                                 tooltip="The plan with the new file names (contract v1)."),
+                                 tooltip="The plan with the planned target in each render request "
+                                         "(the variant files arrive on the completion event)."),
                 io.String.Output("folder", display_name="folder",
-                                 tooltip="The project folder (<output>/Infinite Movie/Storyboards/<title>)."),
+                                 tooltip="The project folder (<output>/Infinite Movie/Storyboards/<project key>)."),
             ],
             hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
         )
@@ -423,10 +446,10 @@ class InfiniteMovieArtist(io.ComfyNode):
 
     @classmethod
     def check_lazy_status(cls, *args, **kwargs):
-        return []   # the lazy engine input is never awaited (read from the dynprompt)
+        return []   # the lazy image_engine input is never awaited (read from the dynprompt)
 
     @classmethod
-    def execute(cls, sync=None, settings=None, plan="", engine=None):
+    def execute(cls, sync=None, settings=None, plan="", image_engine=None, image_variants=1):
         d = _parse_plan(plan)
         if d is None and isinstance(sync, dict) and isinstance(sync.get("plan"), dict):
             d = sync["plan"]
@@ -435,17 +458,31 @@ class InfiniteMovieArtist(io.ComfyNode):
         if settings is None and isinstance(sync, dict) and isinstance(sync.get("settings"), dict):
             settings = sync["settings"]
         title = str(d.get("title") or "").strip()
-        work = work_dir(title)
+        key = str(d.get("project_key") or "").strip()
+        if key:
+            work = work_dir_for_key(key)
+            folder = project_dir_for_key(key)
+        else:
+            work = work_dir(title)
+            folder = project_dir(title)
 
-        jobs = pending_jobs(d)
-        width, height = image_size(settings)
-        out_plan = assign_files(d, jobs)
+        # the explicit render requests as immutable job snapshots (one job per requested
+        # slot; a bad request or a ref cycle fails here, before the expansion)
+        jobs = snapshot_jobs(d, settings, work)
+
+        out_plan = copy.deepcopy(d)
+        # the planned target of each request (separately - the variant records only gain
+        # the file on the completion event after the actual save)
+        planned = {job["request_id"]: job["file"] for job in jobs}
+        for req in (out_plan.get("pending_requests") or []):
+            if isinstance(req, dict) and str(req.get("request_id") or "") in planned:
+                req["planned_file"] = planned[str(req["request_id"])]
 
         uid = cls.hidden.unique_id
         graph: dict = {}
         if not jobs:
-            # nothing to render: load the picked scene images, or return an empty 1x1.
-            links = []
+            # nothing to render: the picked scene images stay visible in the
+            # expanded graph (Artist Load nodes); return the plan and the folder.
             for k, s in enumerate(story_writer._scenes(d)):
                 if not isinstance(s, dict):
                     continue
@@ -456,42 +493,28 @@ class InfiniteMovieArtist(io.ComfyNode):
                 lid = f"{uid}_art_load_{sid}"
                 graph[lid] = {"class_type": "InfiniteMovieArtistLoad",
                               "inputs": {"path": os.path.join(work, f)}}
-                links.append([lid, 0])
-            images_out = _batch_link(graph, uid, links) if links else torch.zeros(1, 1, 1, 3)
-            return io.NodeOutput(images_out, json.dumps(out_plan, ensure_ascii=False),
-                                 project_dir(title), expand=graph)
+            return io.NodeOutput(json.dumps(out_plan, ensure_ascii=False),
+                                 folder, expand=graph)
 
-        # the engine template (the connected engine group, else the single active one)
+        # the engine template (the single active image engine, discovered in the dynprompt)
         dp = _dp_dict(getattr(cls.hidden, "dynprompt", None))
-        eng = (dp.get(str(uid), {}).get("inputs") or {}).get("engine")
-        if is_link(eng):
-            in_id = str(eng[0])
-        else:
-            ins = sorted(nid for nid, n in dp.items()
-                         if n.get("class_type") == "InfiniteMovieImageEngineIn")
-            if not ins:
-                raise ValueError("InfiniteMovieArtist: add an image engine group "
-                                 "(Image Engine In -> model chain -> Image Engine Out)")
-            if len(ins) > 1:
-                raise ValueError(f"InfiniteMovieArtist: multiple image engine groups active "
-                                 f"({', '.join(ins)}) - connect one to Artist · engine")
-            in_id = ins[0]
-        template = image_template(dp, in_id)
+        template = image_template_auto(dp)
 
-        graph, scene_links = build_artist_graph(d, jobs, template, uid, work, width, height)
-        images_out = _batch_link(graph, uid, scene_links) if scene_links else torch.zeros(1, 1, 1, 3)
-        return io.NodeOutput(images_out, json.dumps(out_plan, ensure_ascii=False),
-                             project_dir(title), expand=graph)
+        graph = build_artist_graph(d, jobs, template, uid, work)
+        return io.NodeOutput(json.dumps(out_plan, ensure_ascii=False),
+                             folder, expand=graph)
 
 
 ARTIST_NODE_LIST = [InfiniteMovieArtist, InfiniteMovieArtistLoad, InfiniteMovieArtistPrep, InfiniteMovieArtistSave]
 
 
 def _register_routes():
-    """POST /infinite_movie/artist/export {plan, folder} -> {folder} | {error}: export the
-    storyboard to <folder>/Storyboards/<title>/ (folder = the settings output folder, must
-    stay under the output dir). Only local callers (settings_nodes._own_addresses); the
-    export runs in a worker thread (asyncio.to_thread)."""
+    """POST /infinite_movie/artist/export {plan, folder, project_key?} -> {folder} |
+    {error}: export the storyboard to <folder>/Storyboards/<title>/ (folder = the settings
+    output folder: relative stays under the output dir, an explicitly chosen absolute
+    folder is used as is; the source work folder is keyed by project_key when given).
+    Only local callers (settings_nodes._own_addresses); the export runs in a worker
+    thread (asyncio.to_thread)."""
     import asyncio
     try:
         from aiohttp import web
@@ -508,7 +531,9 @@ def _register_routes():
             except Exception:  # noqa: BLE001
                 data = {}
             try:
-                folder = await asyncio.to_thread(export_plan, data.get("plan"), data.get("folder"))
+                folder = await asyncio.to_thread(export_plan, data.get("plan"),
+                                                 data.get("folder"),
+                                                 str(data.get("project_key") or ""))
             except (ValueError, RuntimeError, OSError) as e:
                 return web.json_response({"error": str(e)})
             return web.json_response({"folder": folder})
@@ -516,4 +541,91 @@ def _register_routes():
         print(f"[InfiniteMovieArtist] artist route not registered: {e}")
 
 
+def _register_save_as_route():
+    """POST /infinite_movie/artist/save_as {title, file, start_dir?, suggested_name?,
+    project_key?} -> {ok, path} | {ok, cancelled} | {ok:false, local:false} (403) |
+    {ok:false, error} (400 bad input, 404 missing source, 500 dialog/copy failure): copy
+    one storyboard PNG to a user-chosen path via the native Windows SaveFileDialog (the
+    source work folder is keyed by project_key when given). Only local callers
+    (settings_nodes._own_addresses) on Windows; the dialog runs in a worker thread
+    (asyncio.to_thread) and a child process. The chosen path is never written to a node
+    output or the global settings."""
+    import asyncio
+    try:
+        from aiohttp import web
+        from server import PromptServer
+
+        @PromptServer.instance.routes.post("/infinite_movie/artist/save_as")
+        async def _save_as(request):
+            if not _save_as_local(request.remote):
+                return web.json_response({"ok": False, "local": False}, status=403)
+            try:
+                data = await request.json()
+            except Exception:  # noqa: BLE001
+                data = {}
+            title = str(data.get("title") or "").strip()
+            if not title:
+                return web.json_response({"ok": False, "error": "title is required"}, status=400)
+            try:
+                payload = await asyncio.to_thread(save_as_png, title, data.get("file"),
+                                                  str(data.get("start_dir") or ""),
+                                                  str(data.get("suggested_name") or ""),
+                                                  project_key=str(data.get("project_key") or ""))
+            except FileNotFoundError as e:
+                return web.json_response({"ok": False, "error": str(e)}, status=404)
+            except ValueError as e:
+                return web.json_response({"ok": False, "error": str(e)}, status=400)
+            except Exception as e:  # noqa: BLE001 - dialog or copy failure
+                return web.json_response({"ok": False, "error": str(e)}, status=500)
+            return web.json_response(payload)
+    except Exception as e:  # noqa: BLE001 - without a server (unit tests) no route
+        print(f"[InfiniteMovieArtist] artist save_as route not registered: {e}")
+
+
+def _register_upload_route():
+    """POST /infinite_movie/artist/asset/upload (multipart: project_key, asset_id, image)
+    -> {file, width, height, source: "upload"} | {error} (400 bad id/file/size/pixels,
+    403 non-local): decode one PNG/JPEG/WebP and write it as an RGB/RGBA PNG into the
+    project work folder (CPU only, atomic, no resize). Only local callers
+    (settings_nodes._own_addresses); the decode runs in a worker thread
+    (asyncio.to_thread)."""
+    import asyncio
+    try:
+        from aiohttp import web
+        from server import PromptServer
+
+        from .artist_assets import upload_asset
+
+        @PromptServer.instance.routes.post("/infinite_movie/artist/asset/upload")
+        async def _upload(request):
+            if (request.remote or "") not in _own_addresses():
+                return web.json_response({"error": "only from this computer"}, status=403)
+            try:
+                post = await request.post()
+            except Exception:  # noqa: BLE001
+                return web.json_response({"error": "the upload is not a multipart form"},
+                                          status=400)
+            project_key = str(post.get("project_key") or "").strip()
+            asset_id = str(post.get("asset_id") or "").strip()
+            image = post.get("image")
+            if image is None or not hasattr(image, "file"):
+                return web.json_response({"error": "the image file is missing"}, status=400)
+            try:
+                data = image.file.read()
+            except Exception as e:  # noqa: BLE001
+                return web.json_response({"error": f"the image file cannot be read: {e}"},
+                                          status=400)
+            try:
+                payload = await asyncio.to_thread(upload_asset, project_key, asset_id, data)
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+            except Exception as e:  # noqa: BLE001
+                return web.json_response({"error": str(e)}, status=500)
+            return web.json_response(payload)
+    except Exception as e:  # noqa: BLE001 - without a server (unit tests) no route
+        print(f"[InfiniteMovieArtist] artist upload route not registered: {e}")
+
+
 _register_routes()
+_register_save_as_route()
+_register_upload_route()

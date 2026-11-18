@@ -27,6 +27,8 @@ from . import vram
 SETTINGS = io.Custom("SETTINGS")
 # 2026-11-11: Story Mode (LLM) -> Settings > prompt model < LLM (here: llm_nodes imports settings_nodes)
 STORY_MODE = io.Custom("IM_STORY_MODE")
+# 213: the prompt part of the old Story Mode node (story, storyboard_instruction, instruction)
+STORY_PROMPTS = io.Custom("IM_STORY_PROMPTS")
 
 # Film size (user 2026-11-03): classic aspect ratio + longest side, both sides rounded to 32
 # (LTX-2 Model Card: "Width & height settings must be divisible by 32"; Wan needs 16 – that fits too).
@@ -114,6 +116,10 @@ def settings_defaults() -> dict:
         # 2026-11-11: Infinite Movie · LLM (llm_nodes.py) – None = the Auto Prompts use prompt_model (local, in ComfyUI).
         "llm": None,
         "llm_instruction": "",
+        # 192 (213: clamped 1-4 by the consumers): storyboard counts (Writer stages + Artist renders).
+        "image_prompt_count": 1,
+        "image_variant_count": 1,
+        "director_prompt_count": 1,
     }
 
 
@@ -162,8 +168,11 @@ class InfiniteMovieSettings(io.ComfyNode):
                         "Connect `settings` to the Director (one link; from there everything travels in `sync`).",
             inputs=[
                 STORY_MODE.Input("llm", optional=True, display_name="LLM",
-                                 tooltip="Plug in Infinite Movie · Story Mode (LLM): a bigger vision LLM on a server "
+                                 tooltip="Plug in Infinite Movie · LLM: a bigger vision LLM on a server "
                                          "writes the shot prompts instead of prompt_model."),
+                STORY_PROMPTS.Input("prompts", optional=True, display_name="prompts",
+                                    tooltip="Plug in Infinite Movie · Story Prompts (story, plan instruction, shot "
+                                            "instruction): merged into the LLM settings for the film chain."),
                 io.Combo.Input("prompt_model", options=prompt_models(), default=default_prompt_model(),
                                tooltip="Local vision model (models/text_encoders) that writes the shot prompts inside "
                                        "ComfyUI, e.g. qwen3vl_4b_bf16.safetensors. 'off' = write the prompts yourself."),
@@ -194,11 +203,15 @@ class InfiniteMovieSettings(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, llm=None, **kw):
+    def execute(cls, llm=None, prompts=None, **kw):
         out = settings_defaults()
         out.update({k: kw[k] for k in SETTING_KEYS if k in kw})
-        if isinstance(llm, dict) and llm.get("llm"):   # Story Mode plugged in
-            out["llm"], out["llm_instruction"] = llm["llm"], llm.get("llm_instruction", "")
+        if isinstance(llm, dict) and llm.get("llm"):   # LLM node plugged in
+            out["llm"], out["llm_instruction"] = dict(llm["llm"]), llm.get("llm_instruction", "")
+        if isinstance(prompts, dict) and isinstance(out["llm"], dict):   # Story Prompts node plugged in
+            out["llm"]["story"] = str(prompts.get("story") or "").strip()
+            out["llm"]["storyboard_instruction"] = str(prompts.get("storyboard_instruction") or "").strip()
+            out["llm_instruction"] = str(prompts.get("instruction") or "").strip()
         out["free_vram"], out["free_ram"] = True, False
         out["min_free_mb"] = MIN_FREE_MB
         out["acquire_timeout_s"] = ACQUIRE_TIMEOUT_S

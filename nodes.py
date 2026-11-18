@@ -277,6 +277,16 @@ class InfiniteMovieRender(io.ComfyNode):
                 io.Combo.Input("variants", options=["1", "2", "3", "4"], default="1", advanced=True,
                                tooltip="Variants per film (A, B, C, D) - pick one per film in Cut. "
                                        "B/C/D use seed + 500/+250/+750 and may take their own prompt in the storyboard."),
+                io.String.Input("story", multiline=True, default="", optional=True,
+                                tooltip="Red thread of the film (replaces the separate Story Prompts node). Empty = use chain/images."),
+                io.String.Input("instruction", multiline=True, default="", optional=True,
+                                tooltip="Shot prompt instruction (replaces the separate Prompt Style node). Empty = built-in default."),
+                io.String.Input("storyboard_instruction", multiline=True, default="", advanced=True, optional=True,
+                                tooltip="Pass 1 film plan instruction. Empty = built-in default."),
+                io.Int.Input("max_words", default=12, min=5, max=80, optional=True,
+                             tooltip="Length of the shot prompt (camera/rules added on top)."),
+                io.Combo.Input("camera", options=["none", "static", "slow dolly in", "slow dolly out", "slow pan left", "slow pan right", "slow tilt up", "slow tilt down", "handheld", "tracking shot"], default="none", optional=True,
+                               tooltip="Camera move appended to each generated prompt ('none' = no camera line)."),
             ],
             outputs=[
                 # sync is a link to the internal ShotsOut node hanging on the collector of all films: the Director
@@ -297,7 +307,24 @@ class InfiniteMovieRender(io.ComfyNode):
 
     @classmethod
     def execute(cls, storyboard="[]", loop=True, seconds=2.0, seed=42, reseed="", engine=None,
-                shot_seconds="", settings=None, variants="1", regen=""):
+                shot_seconds="", settings=None, variants="1", regen="",
+                story="", instruction="", storyboard_instruction="", max_words=12, camera="none"):
+        from .settings_nodes import chain_settings
+        eff_settings = dict(chain_settings(settings))
+        if str(instruction or "").strip():
+            eff_settings["instruction"] = str(instruction)
+        if max_words is not None and int(max_words) != 12:
+            eff_settings["max_words"] = int(max_words)
+        if camera and str(camera) != "none":
+            eff_settings["camera"] = str(camera)
+        if str(story or "").strip() or str(storyboard_instruction or "").strip():
+            llm_cfg = dict(eff_settings.get("llm") or {})
+            if str(story or "").strip():
+                llm_cfg["story"] = str(story).strip()
+            if str(storyboard_instruction or "").strip():
+                llm_cfg["storyboard_instruction"] = str(storyboard_instruction).strip()
+            eff_settings["llm"] = llm_cfg
+        settings = eff_settings
         board = _storyboard.parse(storyboard)
         if str(regen).strip():   # ↻ Regenerate / ✎ Write all: write these prompts, render nothing
             from .director_prompts import parse_indices, write_prompts
@@ -305,7 +332,19 @@ class InfiniteMovieRender(io.ComfyNode):
                                                                        node_id=getattr(getattr(cls, "hidden", None), "unique_id", None))})
 
         uid = cls.hidden.unique_id
-        template, cfg = engine_to_template(getattr(cls.hidden, "dynprompt", None), uid)
+        dp = getattr(cls.hidden, "dynprompt", None)
+        if str(variants) == "1" and dp is not None and hasattr(dp, "all_node_ids"):
+            for nid in dp.all_node_ids():
+                try:
+                    n = dp.get_node(nid)
+                except Exception:
+                    n = None
+                if n and n.get("class_type") == "InfiniteMovieChooser":
+                    cv = (n.get("inputs") or {}).get("variants")
+                    if isinstance(cv, (str, int)) and str(cv) in ("1", "2", "3", "4"):
+                        variants = str(cv)
+                        break
+        template, cfg = engine_to_template(dp, uid)
         cfg = dict(cfg, audio=bool(get_setting(settings, "audio")))
         preset = cfg["preset"]
         _display_memory(cls, "before")

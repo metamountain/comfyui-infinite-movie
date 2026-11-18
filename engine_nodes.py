@@ -22,7 +22,7 @@ from __future__ import annotations
 from comfy_api.latest import io
 
 
-class InfiniteMovieEngineIn(io.ComfyNode):
+class InfiniteStoryEngineStart(io.ComfyNode):
     """Engine Start (from Director): pack node without inputs.
 
     Provides the engine parameters (start_image, end_image, prompt,
@@ -35,9 +35,9 @@ class InfiniteMovieEngineIn(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="InfiniteMovieEngineIn",
-            display_name="Engine Start · Infinite Movie",
-            search_aliases=["infinite movie", "engine", "pack", "start"],
+            node_id="InfiniteStoryEngineStart",
+            display_name="Engine Start - Infinite Story",
+            search_aliases=["infinite story", "engine", "pack", "start"],
             category="Infinite Movie/0 Setup",
             description="Build your video model between Engine Start and Engine Result (any loaders/samplers), "
                         "e.g. in a group. Several engine groups: mute all but one, or connect one to Director · engine.",
@@ -78,7 +78,7 @@ class InfiniteMovieEngineIn(io.ComfyNode):
         )
 
 
-class InfiniteMovieEngineOut(io.ComfyNode):
+class InfiniteStoryEngineResult(io.ComfyNode):
     """Engine Result (to Director): pack node.
 
     Takes images or video, provides engine (INFINITE_ENGINE).
@@ -90,9 +90,9 @@ class InfiniteMovieEngineOut(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="InfiniteMovieEngineOut",
-            display_name="Engine Result · Infinite Movie",
-            search_aliases=["infinite movie", "engine", "pack", "result"],
+            node_id="InfiniteStoryEngineResult",
+            display_name="Engine Result - Infinite Story",
+            search_aliases=["infinite story", "engine", "pack", "result"],
             category="Infinite Movie/0 Setup",
             description="Build your video model between Engine Start and Engine Result (any loaders/samplers), "
                         "e.g. in a group. Several engine groups: mute all but one, or connect one to Director · engine.",
@@ -129,4 +129,4 @@ class InfiniteMovieEngineOut(io.ComfyNode):
         )
 
 
-ENGINE_NODE_LIST = [InfiniteMovieEngineIn, InfiniteMovieEngineOut]
+ENGINE_NODE_LIST = [InfiniteStoryEngineStart, InfiniteStoryEngineResult]

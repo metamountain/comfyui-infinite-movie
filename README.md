@@ -62,7 +62,7 @@ Workflow: `example_workflows/Infinite Movie - Storyboard.json`.
 - **1 · Settings** — image size and output folder.
 - **2 · Writer** — turn the story into a scene plan and pick drafts.
 - **3 · Artist** — render and choose image variants.
-- **0 · Image Engine** — FLUX.2 Klein image generation.
+- **0 · Image Engine** — FLUX.2 Klein image generation, bounded by **Engine Image Edit In** / **Engine Image Edit Out**; the Artist's `image_engine` input is connected to the Out.
 Flow: **✎ Write all** → pick drafts → **RENDER** → variants (**⊕** closer, **⊖** wider, **✎** edit, **↻** new) → **📂 Export**.
 Models: FLUX.2 Klein 9B, Qwen 3 8B text encoder (`qwen_3_8b_fp8mixed`) and flux2 VAE.
 Use up to 8 reference images; 0 references means text to image.
@@ -104,7 +104,7 @@ automatic download set the environment variable `HF_TOKEN` to your Hugging Face 
 The video model is always **visible** in the workflow as an engine group:
 
 ```
-Engine Start · Infinite Movie  →  your model chain  →  Engine Result · Infinite Movie
+Engine Start - Infinite Story  →  your model chain  →  Engine Result - Infinite Story
 ```
 
 | Engine | Workflow with only this group | fps | Frame grid | Sound |
@@ -119,7 +119,7 @@ Engine Start · Infinite Movie  →  your model chain  →  Engine Result · Inf
 - The *Director* finds the one active *Engine Result* by itself. With several active groups, connect the wanted
   *Engine Result* to the Director's `engine` input.
 - **Own engine (any video model):** easiest is to copy an engine group and swap the model nodes. From scratch:
-  1. Add **Engine Start · Infinite Movie** and **Engine Result · Infinite Movie** (double-click the canvas, search "Engine").
+  1. Add **Engine Start - Infinite Story** and **Engine Result - Infinite Story** (double-click the canvas, search "Engine").
   2. Engine Start → your model: `start_image` / `end_image` → the image-to-video (first/last frame) node, `prompt` → text
      encoder, `seed` → sampler, `width` / `height` / `length` → the video/latent size.
   3. Decoded frames (IMAGE) → Engine Result › `images` (or a VIDEO → `video`), sound → `audio`.
@@ -160,9 +160,9 @@ the timing. Prompts can describe sound, e.g. `sound: howling wind`.
 | Node | What it does |
 |---|---|
 | **Settings** | Shared settings for the whole chain: `prompt_model`, `aspect` + `long_side` (both sides rounded to 32; 4:5 + 960 = 768×960), `output_folder` (**📂 Choose folder**, default `Infinite Movie` – inside it `cache_movies/<film_name>/` and `raw/`), `film_name`, switch `raw`, `audio`, **📦 Check models**. GPU check on Run: if another program holds too much GPU memory, nothing is queued and a message names it – the pack never closes other programs. |
-| **Writer · Infinite Movie** | Turns a story into a scene plan with image prompts and draft choices for the Artist. |
-| **Artist · Infinite Movie** | Renders scene images and variants, then exports the selected images for the Director. |
-| **Story Mode (LLM)** | Optional. Plug `LLM` into Settings › `LLM` (AUTO LAYOUT does it): a bigger vision LLM then writes the prompts instead of `prompt_model` (greyed out while plugged in). It first reads **all** images and plans the film – an arc plus one beat per shot – then every Auto Prompt writes its shot from its two images and its beat. `story` = your red thread (goes into every system prompt). Both instructions are editable; **↺ Restore default prompts** brings the originals back. The plan shows in the node (**④ Plan result**). **Simple prompts:** unplug the `LLM` cable (or bypass the node) – `prompt_model` writes again. Setup: [Story Mode setup](#story-mode-setup). |
+| **Infinite Storyboard · Writer** | Turns a story into a scene plan with image prompts and draft choices for the Artist. |
+| **Infinite Storyboard · Artist** | Renders scene images and variants, then exports the selected images for the Director. |
+| **Story Mode (LLM)** | Optional. Plug `LLM` into Settings › `LLM` (AUTO LAYOUT does it): a bigger vision LLM then writes the prompts instead of `prompt_model` (greyed out while plugged in). It first reads **all** images and plans the film – an arc plus one beat per shot – then every Auto Prompt writes its shot from its two images and its beat. `story` = your red thread (goes into every system prompt). Both instructions are editable; **↺ Restore default prompts** brings the originals back. The plan shows in the node (**④ Film plan**). **Simple prompts:** unplug the `LLM` cable (or bypass the node) – `prompt_model` writes again. Setup: [Story Mode setup](#story-mode-setup). |
 | **Prompt Style** | What the prompt model is told, `max_words`, `camera` (appended; `none` = no camera sentence). |
 | **Auto Prompt** | One per transition. Looks at both images and writes the prompt from your keywords when you press **🔄 Regenerate prompt** (only this node; ~20 s with Qwen3-VL 4B). Never writes on Run: a filled prompt is used as is. |
 | **Director** | 1–8 images + one prompt per transition → renders all shots. `images` sets the count: more adds Load Image nodes (copy of the last image) with Auto Prompts, fewer removes the last ones (remembered). The image list below it reorders (drag) and removes (✕) images. `seconds` per shot (snapped to the engine's frame grid), `loop`, `variants` (`2` = render A and B per shot). Rendered shots are kept: a shot is rendered again only when its seed changes (`reseed` or the base `seed`) – an edited prompt or image alone does not re-render it. Outputs `sync ▶ Cut`, `settings ▶ chain`. Shows progress and remaining time. |
@@ -195,7 +195,7 @@ vision LLM through **Story Mode (LLM)**:
 2. Plug its output `LLM` into Settings › `LLM`.
 3. Pick a `provider`: it fills `endpoint`, `model` and `api_key_env`. Change them freely afterwards.
 4. Write your red thread into `story` (optional), then **🔄 Regenerate prompt** on the Auto Prompts. The plan
-   (arc + one line per shot) appears in the node under **④ Plan result**.
+   (arc + one line per shot) appears in the node under **④ Film plan**.
 
 **Simple prompts – back to the small model:** unplug the `LLM` cable from Settings (or bypass Story Mode with
 Ctrl+B). `prompt_model` is active again and writes each shot from its two images – no server needed, nothing else to

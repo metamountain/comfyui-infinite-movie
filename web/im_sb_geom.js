@@ -2,7 +2,7 @@
 import { boardGeometry } from "./im_storyboard_model.js";
 import { boardFormat } from "./im_storyboard_io.js";
 import { settingsNodeOf, getLink } from "./im_common.js";
-export const SB_GAP = 10, SB_MARGIN = 10, SB_PROMPT_W = 250, SB_DRAFT_W = 200, SB_TOOLBAR_H = 66;
+export const SB_GAP = 20, SB_MARGIN = 20, SB_CELL_W = 240, SB_CELL_H = 180, SB_PROMPT_W = 240, SB_DRAFT_W = 240, SB_TOOLBAR_H = 80, SB_HDR_H = 26;
 // The node whose Settings decide the format: own settings input, else the Writer behind `sync` (Artist).
 export function sbFormatNode(node) {
   if (settingsNodeOf(node)) return node;
@@ -16,4 +16,84 @@ export function sbGeom(node) {
   return { fmt, iw, ih, row };
 }
 export const sbSig = (node) => { const g = sbGeom(node); return `${g.fmt.w}x${g.fmt.h}`; };
-export const up10 = (v) => Math.ceil(v / 10) * 10;
+export const up10 = (v) => Math.ceil(v / 20) * 20;
+export const up100 = (v) => Math.ceil(v / 100) * 100;
+
+// Measure each board against its own DOM minimum; synchronized node sizes are outputs only.
+export function sbSize(node, width) {
+  const state = node._imw || node._ima;
+  state.naturalHeight = up10(Math.max(node.computeSize()[1], state.size.domH + 20));
+  state.width = width;
+  const source = (n) => {
+    const input = n.inputs?.find(i => i.name === "sync" && i.link != null)
+      || n.inputs?.find(i => i.name === "plan" && i.link != null);
+    return input ? n.graph?.getNodeById(getLink(n.graph, input.link)?.origin_id) : null;
+  };
+  const writer = node._imw ? node : source(node);
+  const peers = [writer, ...(node.graph?._nodes || []).filter(n => n._ima && source(n) === writer)]
+    .filter(n => n && (n._imw || n._ima)?.naturalHeight);
+  if (!peers.includes(node)) peers.push(node);
+  const height = up10(Math.max(...peers.map(n => (n._imw || n._ima).naturalHeight)));
+  // Sync per-scene row heights across Writer and Artist so Scene 1..4 sit on the exact same horizontal line.
+  const rawRows = peers.map(n => (n._imw || n._ima)?.size?.ownRowHs || (n._imw || n._ima)?.size?.rowHs || []);
+  const maxScenes = Math.max(0, ...rawRows.map(r => r.length));
+  const sharedRowHs = Array.from({ length: maxScenes }, (_, i) =>
+    up100(Math.max(SB_CELL_H, ...rawRows.map(r => r[i] || 0))));
+  for (const peer of peers) {
+    const st = peer._imw || peer._ima;
+    if (st?.size && sharedRowHs.length && st.size.rowHs?.some((h, i) => h !== sharedRowHs[i])) {
+      st.size.sharedRowHs = sharedRowHs;
+      if (!st._syncingRows) {
+        st._syncingRows = true;
+        try {
+          if (peer._imwRender) peer._imwRender();
+          if (peer._imaRender) peer._imaRender();
+        } finally {
+          st._syncingRows = false;
+        }
+      }
+    }
+  }
+  // Compensate for different socket/widget offsets above the DOM widget (e.g. Artist image_variants + 4 inputs vs Writer 2 outputs).
+  const peersOf = (n) => {
+    const w = n._imw ? n : source(n);
+    const list = [w, ...(n.graph?._nodes || []).filter(p => p._ima && source(p) === w)]
+      .filter(p => p && (p._imw || p._ima)?.naturalHeight);
+    if (!list.includes(n)) list.push(n);
+    return list;
+  };
+  const slotCount = (n) => Math.max(n?.inputs?.length || 0, n?.outputs?.length || 0);
+  const domTop = (n) => {
+    const ly = n?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y;
+    return typeof ly === "number" && ly > 0 ? ly : slotCount(n) * 20;
+  };
+  const syncDomPadding = (list) => {
+    const maxDomTop = Math.max(0, ...list.map(domTop));
+    for (const peer of list) {
+      const st = peer._imw || peer._ima;
+      const pad = maxDomTop > 0 ? Math.max(0, Math.round(maxDomTop - domTop(peer))) : 0;
+      if (st?.root && st.root.style.paddingTop !== `${pad}px`) {
+        st.root.style.paddingTop = `${pad}px`;
+      }
+      peer._sbLastDomTop = domTop(peer);
+    }
+  };
+  syncDomPadding(peers);
+  for (const peer of peers) {
+    if (!peer._sbDomHooked) {
+      peer._sbDomHooked = true;
+      const prevDraw = peer.onDrawForeground;
+      peer.onDrawForeground = function () {
+        if (prevDraw) prevDraw.apply(this, arguments);
+        if (domTop(this) !== this._sbLastDomTop) syncDomPadding(peersOf(this));
+      };
+    }
+  }
+  let changed = false;
+  for (const peer of peers) {
+    const st = peer._imw || peer._ima, w = st.width || peer.size[0];
+    changed ||= peer.size[0] !== w || peer.size[1] !== height;
+    peer.setSize([w, height]);
+  }
+  return changed;
+}

@@ -127,10 +127,18 @@ def compose(story: str, obs: dict, camera: str,
 def parse_obs(text: str) -> dict:
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
     m = re.search(r"\{.*\}", text, flags=re.S)
-    if not m:
+    if m:
+        try:
+            return json.loads(m.group(0))
+        except json.JSONDecodeError:
+            pass
+    # a cut-off or dirty answer (missing final brace) is repaired before giving up
+    from . import story_writer   # lazy: story_writer imports this module lazily too
+    repaired = story_writer.repair_json_object(text)
+    if repaired is None:
         return {}
     try:
-        return json.loads(m.group(0))
+        return json.loads(repaired)
     except json.JSONDecodeError:
         return {}
 

@@ -4,8 +4,8 @@ The Writer sits after Settings and before the Artist (the image engine): it turn
 story into the storyboard plan (contract v1, docs/154-plan-kompakt-fable.md) and hands
 it on over sync. execute only CREATES or PASSES the plan (no LLM call) - the LLM stages
 run in the browser via the two routes below, which call the story_writer.py functions
-(154a) with the LLM cfg from the settings chain (Story Mode shape, llm_nodes.story_mode,
-llm_nodes.py:398-410). Route pattern (llm_check, llm_nodes.py:434-458): local callers
+(154a) with the LLM cfg from the settings chain (LLM node shape, llm_nodes.llm_cfg).
+Route pattern (llm_check, llm_nodes.py): local callers
 only (settings_nodes._own_addresses), the stage runs in a worker thread (asyncio.to_thread).
 The stage cfg forces free_vram off: the route runs inside the ComfyUI server process,
 and llm_gen's unload_all_models (llm_nodes.py:175-181) must not touch the running
@@ -15,14 +15,21 @@ server's model cache from a route thread.
 from __future__ import annotations
 
 import json
+import os
 
 from comfy_api.latest import io
 
-from . import story_writer
+from . import storyboard_plan, story_batch, story_writer
 from .nodes import SYNC
 from .settings_nodes import SETTINGS, chain_settings
 
-STAGES = ("beats", "cast", "fields", "transition")
+# 213: the revision-aware response merge helpers (storyboard_plan), exposed for the plan UI
+# (the browser mirrors them one-to-one in web/im_storyboard_state.js; the route surface is
+# unchanged in P1 - no UI integration yet).
+merge_response = storyboard_plan.merge_response
+merge_scene_response = storyboard_plan.merge_scene_response
+
+STAGES = ("beats", "cast", "fields", "image_prompts", "action_prompts", "transition")
 
 
 def _parse_plan(plan):
@@ -73,6 +80,25 @@ def _scene_index(plan: dict, only):
     return k
 
 
+def _action_images(plan: dict, k: int) -> list:
+    """The picked rendered image of scene k (the picked variant file,
+    story_writer.picked_image_file) as the visual context of the action prompt stage:
+    [absolute path] when the file exists, [] otherwise (the stage falls back to the textual
+    context). The file name is client data: basename only, resolved against the storyboard
+    work folder (stable project key when present, title for standalone legacy plans)."""
+    file = str(story_writer.picked_image_file(plan, k) or "").strip()
+    if not file:
+        return []
+    if os.path.isabs(file):
+        path = file
+    else:
+        from .artist_nodes import work_dir, work_dir_for_key   # lazy: circular import
+        key = str(plan.get("project_key") or "").strip()
+        folder = work_dir_for_key(key) if key else work_dir(str(plan.get("title") or "").strip())
+        path = os.path.join(folder, os.path.basename(file))
+    return [path] if os.path.isfile(path) else []
+
+
 def _transition_images(plan: dict, k: int) -> list:
     """The rendered scene images of the pair (k, k+1) from the plan (file paths, as
     write_transition takes them); the last scene needs none; a missing image ->
@@ -99,19 +125,48 @@ def _llm_cfg(llm, ask=None) -> dict:
     return cfg
 
 
-def run_stage(stage, plan, only=None, llm=None, ask=None) -> dict:
+def run_stage(stage, plan, only=None, llm=None, ask=None, seed=None, counts=None,
+              variant_id=None) -> dict:
     """One LLM stage of the storyboard plan as a plain function (the route handler wraps
     it, the tests call it directly with a fake ask). stage = beats | cast | fields |
-    transition (story_writer.write_beats / write_cast / write_fields / write_transition).
-    only: a scene id or index (beats/fields/transition - the first scene of the pair),
-    a cast id (cast); empty = the stage default (fields -> all scenes, transition ->
-    scene 1). Every only/per-scene rewrite snapshots first (inside story_writer).
+    image_prompts | action_prompts | transition (story_writer.write_beats / write_cast /
+    write_fields / write_image_prompts / write_action_prompts / write_transition).
+    only: a scene id or index (beats/fields - that scene; transition - the first scene of
+    the pair; image_prompts/action_prompts - that scene), a cast id (cast); empty = the
+    stage default (fields/image_prompts/action_prompts -> all scenes, transition -> scene 1).
+    Every only/per-scene rewrite snapshots first (inside story_writer).
+    seed: {story, scenes, style, title} from the Writer widgets - an empty plan is created from it
+    first (task 184: Write all on a fresh Writer, no Run needed).
+    counts: the settings dict (or a subset) with the variant counts (192):
+    image_prompt_count / director_prompt_count, clamped 1-4 inside story_writer.
+    variant_id (213, image_prompts / action_prompts only): the targeted single-slot
+    regeneration (<scene-id>-<p|a><n>) - the scene is taken from the id, `only` is ignored.
     Returns the NEW plan as a dict."""
     d = _parse_plan(plan)
+    if d is None and isinstance(seed, dict) and str(seed.get("story") or "").strip():
+        story = str(seed.get("story") or "").strip()
+        try:
+            n = int(seed.get("scenes") or 4)
+        except (TypeError, ValueError):
+            n = 4
+        d = story_writer.new_plan(story, n, str(seed.get("style") or ""))
+        d["title"] = _project_title(str(seed.get("title") or ""), story)
     if d is None:
-        raise ValueError("the plan is empty - create it in the Writer node first")
+        raise ValueError("the plan is empty - write a story in the Writer first")
     cfg = _llm_cfg(llm, ask)
     stage = str(stage or "").strip()
+    notes = ""
+    if stage in ("beats", "fields"):
+        notes = str(cfg.get("scene_instructions") or "").strip()
+    elif stage in ("image_prompts", "action_prompts", "transition"):
+        notes = str(cfg.get("prompt_instructions") or "").strip()
+    if notes:
+        base_ask = ask or story_writer._default_ask
+
+        def ask(cfg, text, images, system, max_tokens):
+            guidance = "\n\nAdditional creative guidance. Keep the required output format:\n" + notes
+            return base_ask(cfg, text, images, system + guidance, max_tokens)
+
     if stage == "beats":
         return story_writer.write_beats(cfg, d, only=_scene_index(d, only), ask=ask)
     if stage == "cast":
@@ -122,12 +177,40 @@ def run_stage(stage, plan, only=None, llm=None, ask=None) -> dict:
         if k is None:
             return story_writer.write_all_fields(cfg, d, ask=ask)
         return story_writer.write_fields(cfg, d, k, ask=ask)
+    if stage == "image_prompts":
+        vid = str(variant_id or "").strip()
+        if vid:
+            _kind, _num, sid = storyboard_plan.variant_slot(vid)
+            k = _scene_index(d, sid)
+            return story_writer.write_image_prompts(cfg, d, k, counts, ask=ask, variant_id=vid)
+        k = _scene_index(d, only)
+        if k is None:
+            out = d
+            for kk in range(len(story_writer._scenes(d))):
+                out = story_writer.write_image_prompts(cfg, out, kk, counts, ask=ask)
+            return out
+        return story_writer.write_image_prompts(cfg, d, k, counts, ask=ask)
+    if stage == "action_prompts":
+        vid = str(variant_id or "").strip()
+        if vid:
+            _kind, _num, sid = storyboard_plan.variant_slot(vid)
+            k = _scene_index(d, sid)
+            return story_writer.write_action_prompts(cfg, d, k, counts, _action_images(d, k),
+                                                     ask=ask, variant_id=vid)
+        k = _scene_index(d, only)
+        if k is None:
+            out = d
+            for kk in range(len(story_writer._scenes(d))):
+                out = story_writer.write_action_prompts(cfg, out, kk, counts,
+                                                        _action_images(out, kk), ask=ask)
+            return out
+        return story_writer.write_action_prompts(cfg, d, k, counts, _action_images(d, k), ask=ask)
     if stage == "transition":
         k = _scene_index(d, only)
         if k is None:
             k = 0
         return story_writer.write_transition(cfg, d, k, _transition_images(d, k), ask=ask)
-    raise ValueError(f"unknown stage '{stage}' (beats, cast, fields, transition)")
+    raise ValueError(f"unknown stage '{stage}' (beats, cast, fields, image_prompts, action_prompts, transition)")
 
 
 def run_pick(plan, sid, i) -> dict:
@@ -141,6 +224,39 @@ def run_pick(plan, sid, i) -> dict:
     return story_writer.pick_draft(d, str(sid).strip(), i)
 
 
+def run_batch_stage(stage, batch, branch=None, llm=None, ask=None) -> dict:
+    """One LLM stage of the story batch (189) as a plain function (the route handler
+    wraps it, the tests call it directly with a fake ask). stage = raw | cast | refine
+    (story_batch.write_raw / write_cast / write_refine). branch: raw -> a raw story
+    id (empty = both candidates); cast -> a raw story id (required); refine -> a raw
+    story id (both refinements) or a refinement id (one). The LLM cfg comes from the
+    settings chain (free_vram forced off, _llm_cfg). Returns the NEW batch as a dict."""
+    b = story_batch.parse_batch(batch)
+    cfg = _llm_cfg(llm, ask)
+    stage = str(stage or "").strip()
+    if stage == "raw":
+        rid = None if branch is None or str(branch).strip() == "" else str(branch).strip()
+        return story_batch.write_raw(cfg, b, rid, ask)
+    if stage == "cast":
+        if branch is None or str(branch).strip() == "":
+            raise ValueError("the cast stage needs a raw story id (branch)")
+        return story_batch.write_cast(cfg, b, str(branch).strip(), ask)
+    if stage == "refine":
+        if branch is None or str(branch).strip() == "":
+            raise ValueError("the refine stage needs a raw story or refinement id (branch)")
+        branch = str(branch).strip()
+        for raw in b["raw_stories"]:  # a raw story id -> both its refinements
+            if raw["id"] == branch:
+                return story_batch.write_refine(cfg, b, branch, None, ask)
+        for raw in b["raw_stories"]:  # a refinement id -> that one refinement
+            for ref in raw["refinements"]:
+                if ref["id"] == branch:
+                    return story_batch.write_refine(cfg, b, raw["id"], ref["id"], ask)
+        fids = ", ".join(ref["id"] for raw in b["raw_stories"] for ref in raw["refinements"])
+        raise ValueError(f"unknown refinement id '{branch}' (available: {fids})")
+    raise ValueError(f"unknown batch stage '{stage}' (raw, cast, refine)")
+
+
 class InfiniteMovieWriter(io.ComfyNode):
     """The Writer: story -> storyboard plan (contract v1) -> sync for the Artist. execute
     creates the plan (empty plan widget -> story_writer.new_plan) or passes the
@@ -152,7 +268,7 @@ class InfiniteMovieWriter(io.ComfyNode):
     def define_schema(cls):
         return io.Schema(
             node_id="InfiniteMovieWriter",
-            display_name="Writer · Infinite Movie",
+            display_name="Infinite Storyboard · Writer",
             search_aliases=["infinite movie", "infinite_movie", "writer", "storyboard", "plan",
                             "story", "beats", "cast"],
             category="Infinite Movie/0 Setup",
@@ -178,6 +294,9 @@ class InfiniteMovieWriter(io.ComfyNode):
                 io.String.Input("plan", default="", advanced=True, display_name="plan",
                                 tooltip="Hidden: the storyboard plan as JSON, maintained by the plan UI. "
                                         "Empty = a new plan is created from the story."),
+                io.String.Input("batch", default="", advanced=True, display_name="batch",
+                                tooltip="Hidden: the story batch as JSON (189), maintained by the story UI. "
+                                        "Persisted in the workflow; execute ignores it."),
             ],
             outputs=[
                 # Most important output on top (task 173), then sync for the Artist.
@@ -189,7 +308,9 @@ class InfiniteMovieWriter(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, settings=None, title="", story="", scenes=4, style="", plan=""):
+    def execute(cls, settings=None, title="", story="", scenes=4, style="", plan="", batch=""):
+        # batch (190): the story batch JSON is persisted by the browser UI in this serialized
+        # widget; execute deliberately ignores it (the scene-plan behavior is unchanged).
         d = _parse_plan(plan)
         if d is None:
             d = story_writer.new_plan(story, scenes, style)
@@ -203,10 +324,14 @@ WRITER_NODE_LIST = [InfiniteMovieWriter]
 
 
 def _register_routes():
-    """POST /infinite_movie/writer/stage {stage, plan, only, llm} -> {plan} | {error}: one LLM
-    stage of the plan (run_stage). POST /infinite_movie/writer/pick {plan, sid, i} -> {plan} |
-    {error}: restore a draft (run_pick). Only local callers (llm_check pattern, llm_nodes.py:449-452);
-    the stage runs in a worker thread (asyncio.to_thread)."""
+    """POST /infinite_movie/writer/stage {stage, plan, only, llm, seed, counts, variant_id}
+    -> {plan} | {error}: one LLM stage of the plan (run_stage; variant_id = the targeted
+    single-slot regeneration of image_prompts / action_prompts, 213). POST
+    /infinite_movie/writer/pick {plan, sid, i} -> {plan} | {error}: restore a draft
+    (run_pick). POST /infinite_movie/writer/batch {batch, stage, branch, llm} -> {batch} |
+    {error} (400): one LLM stage of the story batch (run_batch_stage, 189).
+    Only local callers (llm_check pattern, llm_nodes.py:449-452); the stage runs in a worker
+    thread (asyncio.to_thread)."""
     import asyncio
     try:
         from aiohttp import web
@@ -224,7 +349,8 @@ def _register_routes():
                 data = {}
             try:
                 plan = await asyncio.to_thread(
-                    run_stage, data.get("stage"), data.get("plan"), data.get("only"), data.get("llm"))
+                    run_stage, data.get("stage"), data.get("plan"), data.get("only"), data.get("llm"), None,
+                    data.get("seed"), data.get("counts"), variant_id=data.get("variant_id"))
             except (ValueError, RuntimeError) as e:
                 return web.json_response({"error": str(e)})
             return web.json_response({"plan": json.dumps(plan, ensure_ascii=False)})
@@ -242,6 +368,22 @@ def _register_routes():
             except (ValueError, RuntimeError) as e:
                 return web.json_response({"error": str(e)})
             return web.json_response({"plan": json.dumps(plan, ensure_ascii=False)})
+
+        @PromptServer.instance.routes.post("/infinite_movie/writer/batch")
+        async def _batch(request):
+            if (request.remote or "") not in _own_addresses():
+                return web.json_response({"error": "only from this computer"}, status=403)
+            try:
+                data = await request.json()
+            except Exception:  # noqa: BLE001
+                data = {}
+            try:
+                out = await asyncio.to_thread(
+                    run_batch_stage, data.get("stage"), data.get("batch"), data.get("branch"),
+                    data.get("llm"), None)
+            except (ValueError, RuntimeError) as e:
+                return web.json_response({"error": str(e)}, status=400)
+            return web.json_response({"batch": json.dumps(out, ensure_ascii=False)})
     except Exception as e:  # noqa: BLE001
         print(f"[InfiniteMovieWriter] writer route not registered: {e}")
 

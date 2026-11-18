@@ -416,6 +416,21 @@ app.registerExtension({
       const r = origCreated ? origCreated.apply(this, args) : undefined;
       this.properties = this.properties || {};
       if (!this.properties.marked) this.properties.marked = [];
+      setTimeout(() => {
+        const vw = this.widgets?.find((w) => w.name === "variants");
+        if (vw && !vw._imWrapped) {
+          vw._imWrapped = true;
+          const cb = vw.callback;
+          vw.callback = (...a) => {
+            const out = cb?.apply(vw, a);
+            const dir = fcChooseDirectorOf(this);
+            const dv = dir?.widgets?.find((w) => w.name === "variants");
+            if (dv) dv.value = vw.value;
+            fcChooseRender(this);
+            return out;
+          };
+        }
+      }, 0);
       return r;
     };
     // onExecuted: entries after each run; remember the choice used (for „changed?“).

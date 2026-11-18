@@ -21,7 +21,7 @@ function link(from, type, to, name) {
 }
 
 // Settings chain: Settings → Prompt Style (if active) → Director; behind the Director the settings travel in sync.
-// Story Mode is not in the chain - it plugs into Settings › llm (only if that input is free).
+// The LLM and Story Prompts nodes are not in the chain - they plug into Settings › llm / prompts (only if free).
 function wireSettingsChain(director) {
   const nodes = director.graph?._nodes || [];
   const settings = nodes.filter((n) => n.comfyClass === "InfiniteMovieSettings");
@@ -30,9 +30,12 @@ function wireSettingsChain(director) {
     return;
   }
   const [s] = settings;
-  const story = nodes.find((n) => n.comfyClass === "InfiniteMovieStoryMode");
+  const llm = nodes.find((n) => n.comfyClass === "InfiniteMovieLLM");
   const llmIn = slotIndex(s, "llm");
-  if (story?.outputs?.length && llmIn >= 0 && s.inputs[llmIn].link == null) story.connect(0, s, llmIn);
+  if (llm?.outputs?.length && llmIn >= 0 && s.inputs[llmIn].link == null) llm.connect(0, s, llmIn);
+  const prompts = nodes.find((n) => n.comfyClass === "InfiniteMovieStoryPrompts");
+  const promptsIn = slotIndex(s, "prompts");
+  if (prompts?.outputs?.length && promptsIn >= 0 && s.inputs[promptsIn].link == null) prompts.connect(0, s, promptsIn);
   const style = nodes.find((n) => n.comfyClass === "InfiniteMovieStyle" && (n.mode ?? 0) === 0);
   const chain = [s, ...(style ? [style] : []), director];
   for (let i = 0; i < chain.length - 1; i++) link(chain[i], "SETTINGS", chain[i + 1], "settings");
@@ -97,9 +100,17 @@ function addLayoutButton(node) {
   });
 }
 
-// storyboard (JSON), shot_seconds and regen are written by the storyboard - hidden as widgets.
+// storyboard (JSON), shot_seconds, regen and variants (moved to Cut) are hidden on the Director.
 function hideDataWidgets(node) {
-  for (const k of ["storyboard", "shot_seconds", "regen"]) imToggleWidget(imWidget(node, k), false);
+  for (const k of ["storyboard", "shot_seconds", "regen", "variants"]) imToggleWidget(imWidget(node, k), false);
+  for (const k of ["story", "instruction"]) {
+    const w = imWidget(node, k);
+    if (w?.inputEl) {
+      w.inputEl.rows = 2;
+      w.inputEl.style.minHeight = "44px";
+      w.inputEl.style.maxHeight = "56px";
+    }
+  }
   node.setSize([node.size[0], node.computeSize()[1]]);
 }
 
