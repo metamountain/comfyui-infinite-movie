@@ -63,21 +63,21 @@ const CSS = `
 .ima-assets-title { flex:0 0 30px; height:30px; display:flex; align-items:center; padding:0 10px;
   border-bottom:1px solid #383838; color:#ddd; font:700 12px system-ui; letter-spacing:.04em; }
 .ima-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,200px); gap:10px; width:100%; }
-.ima-asset { position:relative; width:200px; height:auto; display:flex; flex-direction:column; gap:4px; }
+.ima-asset { position:relative; width:200px; height:auto; display:flex; flex-direction:column; gap:6px; }
 .ima-asset-prompt { box-sizing:border-box; width:200px; height:42px; flex:0 0 42px; overflow:auto; padding:4px;
   border:1px solid #494b4f; background:#303235; color:#c8c4cc; font:11px/1.3 system-ui; white-space:pre-wrap; }
-.ima-asset-preview { box-sizing:border-box; width:200px; height:110px; flex:0 0 110px; margin-left:0; object-fit:contain;
+.ima-asset-preview { box-sizing:border-box; width:200px; height:150px; flex:0 0 150px; margin-left:0; object-fit:contain;
   border:1px solid #55575a; background:#080808; display:block; }
 .ima-asset-note { position:absolute; left:10px; bottom:10px; padding:5px 10px; background:#000b;
   color:#ddd; font:10px system-ui; }
-.ima-reference { min-height:200px; padding:10px; gap:6px; justify-content:center;
+.ima-reference { min-height:150px; padding:6px; gap:6px; justify-content:center;
   background:#000; border:1px solid #454545; }
 .ima-reference-empty { display:flex; width:100%; height:100%; align-items:center; justify-content:center;
   color:#454545; font:12px system-ui; }
 .ima-reference-head { height:20px; flex:0 0 20px; color:#999; font:700 10px system-ui; }
-.ima-reference-grid { width:150px; height:150px; margin:auto; display:grid; grid-template-columns:repeat(2,70px);
-  grid-template-rows:repeat(2,70px); gap:10px; }
-.ima-reference-grid img { width:70px; height:70px; display:block; object-fit:cover; background:#111; }
+.ima-reference-grid { width:126px; height:126px; margin:auto; display:grid; grid-template-columns:repeat(2,60px);
+  grid-template-rows:repeat(2,60px); gap:6px; }
+.ima-reference-grid img { width:60px; height:60px; display:block; object-fit:cover; background:#111; }
 .ima-image-cell { position:relative; padding:0; }
 .ima-image-cell .ima-cell-h { position:absolute; z-index:2; top:10px; left:10px; right:10px; padding:0 10px;
   height:20px; min-height:20px; background:#000a; }
@@ -94,7 +94,7 @@ document.head.appendChild(Object.assign(document.createElement("style"), { textC
 .ima-asset{width:200px;height:auto;min-height:200px;gap:4px}.ima-asset input,.ima-asset select{min-width:0;background:#222;color:#ddd;border:1px solid #555}
 .ima-asset-head,.ima-controls{display:flex;flex-wrap:wrap;gap:3px}.ima-asset-head input{width:110px}.ima-controls button{font:10px system-ui;background:#292929;color:#ddd;border:1px solid #555;cursor:pointer}
 .ima-asset-prompt{resize:none;overflow:auto;white-space:pre-wrap;flex-basis:auto;min-height:42px}.ima-asset-preview{flex-shrink:0}.ima-field-status{font:10px system-ui;color:#c99;max-width:200px;overflow-wrap:anywhere}
-.ima-cell>.ima-controls{position:relative;z-index:4;margin-top:auto}.ima-image-cell>.ima-controls{position:absolute;bottom:40px;left:5px;right:5px}
+.ima-cell>.ima-controls{position:relative;z-index:4;margin-top:auto}.ima-image-cell>.ima-controls{position:absolute;bottom:28px;left:5px;right:5px}
 .ima-cell textarea{width:100%;min-height:70px;flex:none;box-sizing:border-box;background:#222;color:#ddd;font:11px system-ui;resize:none;overflow:hidden}
 .ima-cell.editing{height:auto!important;max-height:none;overflow:visible}
 .ima-reference-grid>span{position:relative}.ima-reference-grid button{position:absolute;right:0;bottom:0;font:9px system-ui}.ima-reference.land{border-color:#9ca}.ima-reference.ref-error{border:2px solid #e55}
