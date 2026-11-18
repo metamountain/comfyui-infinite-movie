@@ -391,8 +391,8 @@ function signature(node) {
     imWidget(node, "title")?.value, imWidget(node, "style")?.value, imWidget(node, "scenes")?.value, sbSig(node)].join("|");
 }
 
-// Write scenes / Regenerate scenes: the full 4-stage pipeline
-// (beats -> fields -> image_prompts -> action_prompts).
+// Write scenes / Regenerate scenes: the full 5-stage pipeline
+// (beats -> cast -> fields -> image_prompts -> action_prompts).
 async function writeScenes(node) {
   const plan = readPlan(node);
   if (!plan && !String(imWidget(node, "story")?.value || "").trim()) {
@@ -402,6 +402,7 @@ async function writeScenes(node) {
   const counts = stageCounts(node);
   const stages = [
     ["beats", undefined],
+    ["cast", undefined],
     ["fields", undefined],
     ["image_prompts", { counts }],
     ["action_prompts", { counts }],
