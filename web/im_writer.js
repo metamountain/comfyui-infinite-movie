@@ -858,7 +858,7 @@ function addWriter(node) {
   tb.append(cnt, bWrite, bImg, bDir, bLayout, pbar);
   const board = el("div", "imsb-bd");
   const instructions = promptInstructions(node);
-  root.append(tb, board, storyPanel.root, instructions);
+  root.append(tb, storyPanel.root, instructions, board);
   const st = node._imw = { root, board, pbar, cntNum: num, cntLess: less, cntMore: more, bWrite, storyPanel, instructions,
                            size: null, sig: "", w: 0, busy: false, phase: "", error: null, panelH: 0 };
   node._imwRender = () => render(node);

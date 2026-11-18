@@ -54,7 +54,8 @@ export function sbSize(node, width) {
       }
     }
   }
-  // Compensate for different socket/widget offsets above the DOM widget (e.g. Artist image_variants + 4 inputs vs Writer 2 outputs).
+  // Compensate for different socket/widget/header offsets above .imsb-bd (e.g. Writer's STORY + Prompt Instructions
+  // above the scene board vs Artist's image_variants + 4 inputs) so Scene #1..#N sit on the exact same line.
   const peersOf = (n) => {
     const w = n._imw ? n : source(n);
     const list = [w, ...(n.graph?._nodes || []).filter(p => p._ima && source(p) === w)]
@@ -65,20 +66,41 @@ export function sbSize(node, width) {
   const slotCount = (n) => Math.max(n?.inputs?.length || 0, n?.outputs?.length || 0);
   const domTop = (n) => {
     const ly = n?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y;
-    return typeof ly === "number" && ly > 0 ? ly : slotCount(n) * 20;
+    const base = typeof ly === "number" && ly > 0 ? ly : slotCount(n) * 20;
+    const st = n?._imw || n?._ima;
+    const curPad = parseFloat(st?.root?.style?.paddingTop || "0") || 0;
+    const boardOff = st?.board ? Math.max(0, st.board.offsetTop - curPad) : 0;
+    return base + boardOff;
   };
   const syncDomPadding = (list) => {
     const maxDomTop = Math.max(0, ...list.map(domTop));
+    let padChanged = false;
     for (const peer of list) {
       const st = peer._imw || peer._ima;
       const pad = maxDomTop > 0 ? Math.max(0, Math.round(maxDomTop - domTop(peer))) : 0;
       if (st?.root && st.root.style.paddingTop !== `${pad}px`) {
         st.root.style.paddingTop = `${pad}px`;
       }
+      if (st._sbPad !== pad) padChanged = true;
+      st._sbPad = pad;
       peer._sbLastDomTop = domTop(peer);
+    }
+    if (padChanged) {
+      const fh = up10(Math.max(...list.map(p => {
+        const st = p._imw || p._ima;
+        return (st?.naturalHeight || 0) + (st?._sbPad || 0);
+      })));
+      for (const peer of list) {
+        const st = peer._imw || peer._ima, w = st.width || peer.size[0];
+        if (peer.size[0] !== w || peer.size[1] !== fh) peer.setSize([w, fh]);
+      }
     }
   };
   syncDomPadding(peers);
+  const fullHeight = up10(Math.max(height, ...peers.map(p => {
+    const st = p._imw || p._ima;
+    return (st?.naturalHeight || 0) + (st?._sbPad || 0);
+  })));
   for (const peer of peers) {
     if (!peer._sbDomHooked) {
       peer._sbDomHooked = true;
@@ -92,8 +114,8 @@ export function sbSize(node, width) {
   let changed = false;
   for (const peer of peers) {
     const st = peer._imw || peer._ima, w = st.width || peer.size[0];
-    changed ||= peer.size[0] !== w || peer.size[1] !== height;
-    peer.setSize([w, height]);
+    changed ||= peer.size[0] !== w || peer.size[1] !== fullHeight;
+    peer.setSize([w, fullHeight]);
   }
   return changed;
 }
