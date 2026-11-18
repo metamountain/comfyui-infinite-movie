@@ -20,7 +20,7 @@ import { fcScheduleLayout } from "./infinite_movie_layout.js";
 
 // 10 px grid: positions and sizes on 10 px. The board geometry (tile iw x ih, row = ih + 10, film format
 // from the Settings node) is the Director/Cut height system (im_sb_geom.js).
-const MAX_VARIANTS = 4, MAX_REFS = 4;
+const MAX_VARIANTS = 4, MAX_REFS = 3;
 const GRID_CELL_W = SB_CELL_W, GRID_CELL_H = SB_CELL_H, GRID_COL_GAP = SB_GAP, GRID_ROW_GAP = SB_GAP;
 const REFERENCE_COLUMNS = 1;
 const ASSET_PANEL_H = 320;
@@ -62,7 +62,7 @@ const CSS = `
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px; box-sizing:border-box; }
 .ima-assets-title { flex:0 0 30px; height:30px; display:flex; align-items:center; padding:0 10px;
   border-bottom:1px solid #383838; color:#ddd; font:700 12px system-ui; letter-spacing:.04em; }
-.ima-assets-grid { display:grid; grid-template-columns:repeat(4,240px); gap:20px; }
+.ima-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,240px); gap:20px; width:100%; }
 .ima-asset { position:relative; width:240px; height:250px; display:flex; flex-direction:column; gap:10px; }
 .ima-asset-prompt { box-sizing:border-box; width:240px; height:60px; flex:0 0 60px; overflow:hidden; padding:8px;
   border:1px solid #494b4f; background:#303235; color:#c8c4cc; font:11px/1.35 system-ui; white-space:pre-wrap; }
@@ -90,7 +90,7 @@ const CSS = `
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: `
-.ima-assets{height:auto;min-height:300px}.ima-assets-title{gap:10px}.ima-assets-grid{grid-template-columns:repeat(4,240px);gap:20px}
+.ima-assets{height:auto;min-height:300px}.ima-assets-title{gap:10px}.ima-assets-grid{grid-template-columns:repeat(auto-fill,240px);gap:20px;width:100%}
 .ima-asset{width:240px;height:auto;min-height:320px;gap:10px}.ima-asset input,.ima-asset select{min-width:0;background:#222;color:#ddd;border:1px solid #555}
 .ima-asset-head,.ima-controls{display:flex;flex-wrap:wrap;gap:4px}.ima-asset-head input{width:140px}.ima-controls button{font:10px system-ui;background:#292929;color:#ddd;border:1px solid #555;cursor:pointer}
 .ima-asset-prompt{resize:none;overflow:hidden;white-space:pre-wrap;flex-basis:auto;min-height:60px}.ima-asset-preview{flex-shrink:0}.ima-field-status{font:10px system-ui;color:#c99;max-width:250px;overflow-wrap:anywhere}
@@ -815,6 +815,10 @@ function sceneAssetsPanel(node,plan) {
   actionButton(head,"Add asset",() => { const w = writerNodeOf(node), p = readPlan(w); if (p) {writePlan(w,addAsset(p,"New asset","character",""));render(node);} });
   actionButton(head,"Upload images",() => chooseImages(node));
   actionButton(head,"Undo remove",() => change(node,p => {const last = p.asset_archive?.pop();if (last) p.cast.push(last);}));
+  actionButton(head,"✎ Write asset prompts",async () => { const w = writerNodeOf(node), p = readPlan(w); if (!p) return;
+    const empty = (p.cast || []).filter(c => !String(c.look || "").trim());
+    const targets = empty.length ? empty : (p.cast || []);
+    for (const c of targets) await regenerateText(node, c.id); });
   actionButton(head,"Generate all assets",() => { const w = writerNodeOf(node), p = readPlan(w); if (!p) return;
     const pairs = (p.cast || []).filter(c => !c.variants?.[pickedIndex(c)]?.file).map(c => [c.id, pickedIndex(c)]);
     if (pairs.length) requestImages(node, pairs); });
@@ -829,7 +833,7 @@ function sceneAssetsPanel(node,plan) {
     kind.onchange = () => change(node,p => {itemById(p,c.id).kind=kind.value;},false);
     header.append(name,kind); card.appendChild(header);
     const prompt = textField(`${c.id}:look`,c.look,"ima-asset-prompt",value=>change(node,p=>{itemById(p,c.id).look=value;},false));prompt.ariaLabel="Asset prompt";
-    const textButtons = el("div","ima-controls"); actionButton(textButtons,"Prompt",() => regenerateText(node,c.id)); actionButton(textButtons,"Regenerate",() => regenerateText(node,c.id));
+    const textButtons = el("div","ima-controls"); actionButton(textButtons,String(c.look || "").trim() ? "↻ Rewrite asset prompt" : "✎ Write asset prompt",() => regenerateText(node,c.id));
     card.append(prompt,textButtons,statusElement(node,`${c.id}:look:0`));
     const url = variantUrl(plan,c,pickedIndex(c)),image=imageField(`${c.id}:i${pickedIndex(c)+1}`,url,"ima-asset-preview",c.name || c.id);
     image.ondblclick = (e) => { e.stopPropagation(); chooseImages(node, c.id); };
@@ -900,7 +904,7 @@ function referenceCell(node,plan,scene,sceneIndex) {
     let data;try{data=JSON.parse(e.dataTransfer.getData("application/x-im-asset"));}catch{return;}
     const p=readPlan(writerNodeOf(node)), target=itemById(p,scene.id), asset=itemById(p,data.id);
     if(!asset?.variants?.[pickedIndex(asset)]?.file || data.id===scene.id || (target.refs || []).includes(data.id))return;
-    if((target.refs || []).length>=4){card.classList.add("ref-error");card.title="Maximum 4 references per scene";card.appendChild(el("span","ima-field-status",card.title));return;}
+    if((target.refs || []).length>=MAX_REFS){card.classList.add("ref-error");card.title=`Maximum ${MAX_REFS} references per scene`;card.appendChild(el("span","ima-field-status",card.title));return;}
     change(node,p=>{const s=itemById(p,scene.id);(s.ref_undo ||= []).push([...(s.refs || [])]);s.refs=[...(s.refs || []),data.id];if(data.from && data.from!==scene.id){const from=itemById(p,data.from);(from.ref_undo ||= []).push([...from.refs]);from.refs=from.refs.filter(id=>id!==data.id);}});
   };
   return card;

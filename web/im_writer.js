@@ -177,7 +177,8 @@ function imagePrompt(plan, k) {
   }
   const fg = String(s.foreground || "").trim();
   const bg = String(s.background || "").trim();
-  const sty = String(s.style || "").trim() || String(plan.style || "").trim();
+  const hasContent = !!(head || castParts.length || fg || bg);
+  const sty = hasContent ? (String(s.style || "").trim() || String(plan.style || "").trim()) : "";
   const tail = (fg ? [`Foreground: ${fg}`] : []).concat(bg ? [`Background: ${bg}`] : [], sty ? [`Style: ${sty}`] : []);
   return (head ? [head] : []).concat(castParts, tail).map((p) => `${p}.`).join(" ");
 }

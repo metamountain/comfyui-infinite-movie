@@ -22,7 +22,8 @@ export const up100 = (v) => Math.ceil(v / 100) * 100;
 // Measure each board against its own DOM minimum; synchronized node sizes are outputs only.
 export function sbSize(node, width) {
   const state = node._imw || node._ima;
-  state.naturalHeight = up10(Math.max(node.computeSize()[1], state.size.domH + 20));
+  const ownLy = node?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y || 0;
+  state.naturalHeight = up10(Math.max(node.computeSize()[1], ownLy + state.size.domH + 30));
   state.width = width;
   const source = (n) => {
     const input = n.inputs?.find(i => i.name === "sync" && i.link != null)
@@ -68,7 +69,7 @@ export function sbSize(node, width) {
     const ly = n?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y;
     const base = typeof ly === "number" && ly > 0 ? ly : slotCount(n) * 20;
     const st = n?._imw || n?._ima;
-    const curPad = parseFloat(st?.root?.style?.paddingTop || "0") || 0;
+    const curPad = parseFloat(st?.board?.style?.marginTop || "0") || 0;
     const boardOff = st?.board ? Math.max(0, st.board.offsetTop - curPad) : 0;
     return base + boardOff;
   };
@@ -78,8 +79,9 @@ export function sbSize(node, width) {
     for (const peer of list) {
       const st = peer._imw || peer._ima;
       const pad = maxDomTop > 0 ? Math.max(0, Math.round(maxDomTop - domTop(peer))) : 0;
-      if (st?.root && st.root.style.paddingTop !== `${pad}px`) {
-        st.root.style.paddingTop = `${pad}px`;
+      if (st?.root?.style?.paddingTop) st.root.style.paddingTop = "0px";
+      if (st?.board && st.board.style.marginTop !== `${pad}px`) {
+        st.board.style.marginTop = `${pad}px`;
       }
       if (st._sbPad !== pad) padChanged = true;
       st._sbPad = pad;
