@@ -32,9 +32,9 @@ const CSS = `
   border:1px solid #484848; border-radius:3px; padding:6px; font:12px/1.4 system-ui;
   outline:none; resize:vertical; }
 .imb-panel textarea:focus,.imb-panel input:focus { border-color:#a78756; }
-.imb-premise-row { display:flex; gap:10px; align-items:flex-start; margin:10px 0 0; }
+.imb-premise-row { display:flex; gap:10px; align-items:flex-start; margin:6px 0 0; }
 .imb-premise-row .imb-premise { flex:1; margin:0; }
-.imb-premise { width:100%; height:115px; min-height:115px; margin:10px 0 0; }
+.imb-premise { width:100%; height:64px; min-height:54px; margin:6px 0 0; }
 .imb-section { margin-top:10px; border-top:1px solid #343434; padding-top:10px; }
 .imb-section-h { display:flex; align-items:center; gap:10px; margin-bottom:10px; color:#bbb; font-weight:700; }
 .imb-parts { display:flex; flex-direction:column; gap:10px; }

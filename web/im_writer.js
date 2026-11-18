@@ -708,13 +708,13 @@ export function render(node) {
     const prompt = String(s.edit || "").trim() ? s.edit : imagePrompt(plan, i);
     const pvars = (Array.isArray(s.prompt_variants) ? s.prompt_variants : []).map((v) => String(v?.text || ""));
     const avars = (Array.isArray(s.action_variants) ? s.action_variants : []).map((v) => String(v?.text || ""));
-    return up100(Math.max(SB_CELL_H, 40 + measureCell(beat, SB_CELL_W - 14),
+    return up10(Math.max(SB_CELL_H, 40 + measureCell(beat, SB_CELL_W - 14),
       22 + measureCell(prompt, SB_CELL_W - 14),
       ...pvars.map((text) => 22 + measureCell(text, SB_CELL_W - 12)),
       ...avars.map((text) => 22 + measureCell(text, SB_CELL_W - 12))));
   });
   const shared = st.size?.sharedRowHs;
-  const rowHs = ownRowHs.map((rh, i) => up100(Math.max(rh, shared?.[i] || 0)));
+  const rowHs = ownRowHs.map((rh, i) => up10(Math.max(rh, shared?.[i] || 0)));
   const rowTops = [];
   let contentH = 0;
   for (const rowH of rowHs) { rowTops.push(contentH); contentH += rowH + SB_GAP; }

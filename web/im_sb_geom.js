@@ -39,7 +39,7 @@ export function sbSize(node, width) {
   const rawRows = peers.map(n => (n._imw || n._ima)?.size?.ownRowHs || (n._imw || n._ima)?.size?.rowHs || []);
   const maxScenes = Math.max(0, ...rawRows.map(r => r.length));
   const sharedRowHs = Array.from({ length: maxScenes }, (_, i) =>
-    up100(Math.max(SB_CELL_H, ...rawRows.map(r => r[i] || 0))));
+    up10(Math.max(SB_CELL_H, ...rawRows.map(r => r[i] || 0))));
   for (const peer of peers) {
     const st = peer._imw || peer._ima;
     if (st?.size && sharedRowHs.length && st.size.rowHs?.some((h, i) => h !== sharedRowHs[i])) {
@@ -90,6 +90,8 @@ export function sbSize(node, width) {
     if (padChanged) {
       const fh = up10(Math.max(...list.map(p => {
         const st = p._imw || p._ima;
+        const ly = p?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y || 0;
+        if (st?.size?.domH) st.naturalHeight = up10(Math.max(p.computeSize()[1], ly + st.size.domH + 30));
         return (st?.naturalHeight || 0) + (st?._sbPad || 0);
       })));
       for (const peer of list) {
