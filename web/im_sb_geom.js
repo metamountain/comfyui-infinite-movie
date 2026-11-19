@@ -93,10 +93,12 @@ export function sbSize(node, width) {
         if (st?.size?.domH) st.naturalHeight = up10(Math.max(p.computeSize()[1], ly + st.size.domH + 30));
         return (st?.naturalHeight || 0) + (st?._sbPad || 0);
       })));
+      let resized = false;
       for (const peer of list) {
         const st = peer._imw || peer._ima, w = st.width || peer.size[0];
-        if (peer.size[0] !== w || peer.size[1] !== fh) peer.setSize([w, fh]);
+        if (peer.size[0] !== w || peer.size[1] !== fh) { peer.setSize([w, fh]); resized = true; }
       }
+      if (resized) globalThis.window?.__imScheduleLayout?.();
     }
   };
   syncDomPadding(peers);

@@ -392,3 +392,99 @@ export function fcChooseRedoTokens(node) {
   return out;
 }
 
+// Allow canvas pan (middle-drag everywhere, left-drag on empty grey / passive / unfocused card areas,
+// wheel zoom when not scrolling inside a field) across DOM widgets mounted above <canvas>.
+export function imBindCanvasPan(root) {
+  if (!root || root._imPanBound) return;
+  root._imPanBound = true;
+  const applyHostPointer = () => {
+    const host = root.parentElement;
+    if (host && host.style.pointerEvents !== "none") host.style.pointerEvents = "none";
+  };
+  setTimeout(() => {
+    applyHostPointer();
+    const host = root.parentElement;
+    if (host) new MutationObserver(applyHostPointer).observe(host, { attributes: true, attributeFilter: ["style"] });
+  }, 0);
+
+  let pan = null;
+  let suppressClick = false;
+  const isNativeControl = (t) => !!t?.closest?.("button, input, select, textarea, a, [draggable='true'], .imw-cnt b, .imsb-cnt b");
+
+  root.addEventListener("pointerdown", (e) => {
+    const ds = app.canvas?.ds;
+    if (!ds) return;
+    const isMiddle = e.button === 1;
+    const isLeft = e.button === 0;
+    if (!isMiddle && !isLeft) return;
+    const spaceHeld = !!app.canvas?.space_held || !!window._imSpaceHeld;
+    const ce = e.target?.closest?.("[contenteditable='true']");
+    if (isLeft && !spaceHeld) {
+      if (isNativeControl(e.target)) return;
+      if (ce && (document.activeElement === ce || String(ce.textContent || "").trim()) && document.activeElement === ce) return;
+    }
+    pan = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, isMiddle, ce: isLeft ? ce : null };
+    e.preventDefault();
+  });
+
+  window.addEventListener("pointermove", (e) => {
+    if (!pan || e.pointerId !== pan.id) return;
+    const dx = e.clientX - pan.lastX;
+    const dy = e.clientY - pan.lastY;
+    if (!pan.moved && Math.hypot(e.clientX - pan.startX, e.clientY - pan.startY) <= 4) return;
+    pan.moved = true;
+    const scale = app.canvas?.ds?.scale || 1;
+    app.canvas.ds.offset[0] += dx / scale;
+    app.canvas.ds.offset[1] += dy / scale;
+    app.canvas.setDirty(true, true);
+    pan.lastX = e.clientX;
+    pan.lastY = e.clientY;
+  });
+
+  const endPan = (e) => {
+    if (!pan || e.pointerId !== pan.id) return;
+    if (pan.moved) {
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 50);
+    } else if (pan.ce) {
+      pan.ce.focus();
+    }
+    pan = null;
+  };
+  window.addEventListener("pointerup", endPan);
+  window.addEventListener("pointercancel", endPan);
+  root.addEventListener("click", (e) => {
+    if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; }
+  }, true);
+
+  root.addEventListener("wheel", (e) => {
+    let cur = e.target;
+    while (cur && cur !== root) {
+      if (cur.scrollHeight > cur.clientHeight + 1) {
+        const atTop = cur.scrollTop <= 0 && e.deltaY < 0;
+        const atBot = cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 1 && e.deltaY > 0;
+        if (!atTop && !atBot) return;
+      }
+      cur = cur.parentElement;
+    }
+    const c = app.canvas;
+    if (!c) return;
+    e.preventDefault();
+    if (typeof c.processMouseWheel === "function") {
+      c.processMouseWheel(e);
+    } else if (c.canvas) {
+      c.canvas.dispatchEvent(new WheelEvent("wheel", {
+        deltaX: e.deltaX, deltaY: e.deltaY, deltaZ: e.deltaZ, deltaMode: e.deltaMode,
+        clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey,
+        bubbles: true, cancelable: true,
+      }));
+    }
+  }, { passive: false });
+
+  if (!window._imSpaceTracker) {
+    window._imSpaceTracker = true;
+    window.addEventListener("keydown", (e) => { if (e.code === "Space") window._imSpaceHeld = true; });
+    window.addEventListener("keyup", (e) => { if (e.code === "Space") window._imSpaceHeld = false; });
+  }
+}
+

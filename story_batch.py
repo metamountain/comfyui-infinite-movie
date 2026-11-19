@@ -48,13 +48,14 @@ RAW_SYSTEM = (
     "least three lines: one line per beat of the causal chain. "
     "Answer ONLY with this JSON: {schema}")
 RAW_ONE_SYSTEM = (
-    "You are the story writer of a short-film pipeline. Rewrite ONE raw story candidate "
-    "of a short film from the film input below (a new draft of the same story world - "
-    "different angle, structure or tone, not a copy of the current draft). Keep the "
-    "manual scene parts: every part must appear, and a locked part must appear word for "
-    "word. Write a concrete causal story (cause -> effect), not a scene list. The story "
-    "is at least three lines: one line per beat of the causal chain. "
-    "Answer ONLY with this JSON: {schema}")
+    "Rewrite ONE raw story candidate into ONE concrete, filmable refined story with "
+    "exactly {scene_count} sequential visual beats (one concise sentence per line, one line per scene). "
+    "Line 1 only sets up the opening moment; spread escalation, turning point, and aftermath evenly "
+    "one beat per line - do NOT squeeze the whole plot into Line 1. "
+    "Keep the user's exact characters, props, setting, tone and ending faithfully - do NOT invent "
+    "unrelated subplots. Keep all manual scene parts (a locked part word for word). Focus on visible "
+    "character action and causal continuity (cause -> effect); never mention film grain, lighting, "
+    "camera, or lens terms in the story lines. Answer ONLY with this JSON: {schema}")
 CAST_SYSTEM = (
     "You extract the MAIN characters of ONE raw story draft. For each character return: "
     "name, role (the story role), goal, relationships, visual (a fixed visual identity "
@@ -331,12 +332,11 @@ def write_raw(cfg: dict, batch, raw_id=None, ask=None) -> dict:
                              "not create two different drafts")
     else:
         slot = _find_raw(out, raw_id)
-        text = (_input_block(out) + _scene_part_block(out)
-                + "\n\nCurrent draft of this slot (rewrite it, keep the same story "
-                  "world):\n" + (slot["text"] or "(none)")
-                + "\n\nWrite the new raw story now.")
-        raw = ask(cfg, text, None, RAW_ONE_SYSTEM.replace("{schema}", '{"story": "..."}'),
-                  1300)
+        sc = int(out["input"].get("scene_count") or 4)
+        cur = f"\n\nCurrent refined story (improve clarity/visuals while staying faithful):\n{slot['text']}" if slot["text"] else ""
+        text = _input_block(out) + _scene_part_block(out) + cur + "\n\nWrite the refined story now."
+        sys_p = RAW_ONE_SYSTEM.replace("{scene_count}", str(sc)).replace("{schema}", '{"story": "..."}')
+        raw = ask(cfg, text, None, sys_p, 1300)
         d = _parse_json(raw)
         story = _normalize_raw_story(d.get("story"))
         if not story:

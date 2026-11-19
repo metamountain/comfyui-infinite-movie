@@ -7,7 +7,7 @@
 // and below its box - the images stay one stack. Black, not red: a cut is a choice, not a warning.
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { IM_LETTERS, fcQueueFixedSeeds, fcReviewToast, imVariantCount, imWidget, settingsNodeOf } from "./im_common.js";
+import { IM_LETTERS, fcQueueFixedSeeds, fcReviewToast, imBindCanvasPan, imVariantCount, imWidget, settingsNodeOf } from "./im_common.js";
 import {
   MAX_IMAGES, boardGeometry, emptyRow, filmRows, hasFilm, isCut, isStale, moveRow, nextOf, pairOf, samePair,
 } from "./im_storyboard_model.js";
@@ -21,8 +21,13 @@ import { alignTwins } from "./im_twin.js";
 const GAP = 10, PROMPT_W = 250, PROMPT_V_W = 200, TOOLBAR_H = 70, MARGIN = 10;   // PROMPT_V_W: each extra variant field
 
 const CSS = `
-.imsb { position:relative; font:12px system-ui,sans-serif; color:#ddd; box-sizing:border-box; padding:0 ${MARGIN}px; }
+.dom-widget:has(> .imsb) { pointer-events:none !important; }
+.imsb { position:relative; font:12px system-ui,sans-serif; color:#ddd; box-sizing:border-box; padding:0 ${MARGIN}px; pointer-events:none; }
 .imsb * { box-sizing:border-box; }
+.imsb button, .imsb input, .imsb select, .imsb textarea, .imsb a, .imsb [contenteditable="true"],
+.imsb .ima-reference, .imsb .ima-asset-preview, .imsb .ima-cell[data-clickable="1"],
+.imsb .imw-d, .imsb .imw-v .hd, .imsb .imw-sc .ct, .imsb .imsb-t, .imsb .ima-hb,
+.imsb .ima-chips, .imsb .imsb-p, .imsb .imw-cnt b, .imsb .imsb-cnt b { pointer-events:auto; }
 .imsb-tb { display:flex; flex-wrap:wrap; gap:6px; min-height:36px; margin-bottom:6px; align-content:flex-start; }
 .imsb-tb button, .imsb-cnt { height:30px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd; cursor:pointer; font:600 12px system-ui; padding:0 12px; }
 .imsb-tb button:hover:not(:disabled) { background:#383838; }
@@ -573,6 +578,7 @@ export function render(node) {
 export function addStoryboard(node) {
   if (node._imsb) return;
   const root = el("div", "imsb"), tb = el("div", "imsb-tb"), cnt = el("div", "imsb-cnt");
+  imBindCanvasPan(root);
   const less = el("b", null, "◀"), num = el("span", null, "4"), more = el("b", null, "▶");
   cnt.append("images", less, num, more);
   less.onclick = () => { const rows = readRows(node); if (rows.length > 1) { rows.pop(); commit(node, rows); } };

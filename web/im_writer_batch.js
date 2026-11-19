@@ -15,26 +15,30 @@ const FIELDS = [
 ];
 
 const CSS = `
-.imb-panel { width:100%; box-sizing:border-box; padding:6px;
-  color:#dedede; background:#171717; border:1px solid #383838; border-radius:4px;
-  font:12px system-ui,sans-serif; overflow:visible; }
+.imb-panel { width:100%; box-sizing:border-box; padding:0;
+  color:#dedede; background:transparent; border:0;
+  font:12px system-ui,sans-serif; display:flex; flex-direction:column; gap:10px; overflow:visible; }
 .imb-panel * { box-sizing:border-box; }
-.imb-head { display:flex; align-items:center; gap:8px; min-height:24px; }
-.imb-title { font-size:13px; font-weight:700; color:#f0f0f0; letter-spacing:.02em; }
-.imb-sub { color:#969696; font-size:11px; margin-left:auto; }
+.imb-box { width:100%; height:150px; min-height:150px; max-height:150px; padding:8px 10px;
+  background:#171717; border:1px solid #383838; border-radius:0; display:flex; flex-direction:column;
+  gap:6px; overflow:hidden; }
+.imb-head { display:flex; align-items:center; gap:8px; height:20px; flex:none; }
+.imb-title { font-size:12px; font-weight:700; color:#f0f0f0; letter-spacing:.02em; white-space:nowrap; }
+.imb-sub { color:#969696; font-size:11px; margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .imb-panel button { flex:none; color:#e6e6e6; background:#292929; border:1px solid #555;
-  border-radius:3px; padding:4px 8px; font:600 11px system-ui; cursor:pointer; }
+  border-radius:0; padding:4px 8px; font:600 11px system-ui; cursor:pointer; }
 .imb-panel button:hover:not(:disabled) { background:#3a3a3a; border-color:#888; }
 .imb-panel button:disabled { opacity:.38; cursor:default; }
-.imb-panel button.imb-btn-primary { background:#353535; border-color:#6a6a6a; color:#f0f0f0; font-weight:700; padding:0 12px; height:30px; }
+.imb-panel button.imb-btn-primary { background:#353535; border-color:#6a6a6a; color:#f0f0f0; font-weight:700; padding:0 12px; height:28px; }
 .imb-panel button.imb-btn-primary:hover:not(:disabled) { background:#444; border-color:#888; }
 .imb-panel textarea,.imb-panel input { min-width:0; color:#e3e3e3; background:#202020;
-  border:1px solid #484848; border-radius:3px; padding:6px; font:12px/1.4 system-ui;
-  outline:none; resize:vertical; }
-.imb-panel textarea:focus,.imb-panel input:focus { border-color:#a78756; }
-.imb-premise-row { display:flex; gap:10px; align-items:flex-start; margin:6px 0 0; }
-.imb-premise-row .imb-premise { flex:1; margin:0; }
-.imb-premise { width:100%; height:48px; min-height:44px; margin:4px 0 0; }
+  border:1px solid #484848; border-radius:0; padding:6px; font:12px/1.35 system-ui;
+  outline:none; resize:none; }
+.imb-panel textarea:focus,.imb-panel input:focus { border-color:#777; }
+.imb-premise-row { display:flex; flex:1; min-height:0; gap:10px; align-items:stretch; margin:0; }
+.imb-premise-row .imb-premise { flex:1; min-height:0; height:100%; margin:0; }
+.imb-premise { width:100%; height:100%; margin:0; }
+.imb-actions { display:flex; flex:none; height:28px; align-items:center; justify-content:flex-end; gap:8px; margin:0; }
 .imb-section { margin-top:10px; border-top:1px solid #343434; padding-top:10px; }
 .imb-section-h { display:flex; align-items:center; gap:10px; margin-bottom:10px; color:#bbb; font-weight:700; }
 .imb-parts { display:flex; flex-direction:column; gap:10px; }
@@ -413,22 +417,46 @@ export function createStoryBatchPanel(node, { writerLlm, useStory }) {
     syncInput(node, batch, node._imbPremise?.value ?? batch.input.premise, false);
     if (beforeSync !== JSON.stringify(batch.input)) writeBatch(node, batch);
     const content = el("div");
+    const rawBox = el("div", "imb-box");
     const header = el("div", "imb-head");
     header.append(el("span", "imb-title", "1 · RAW STORY"));
-    header.append(el("span", "imb-sub", "short origin prompt -> click Refine story -> click Write prompts"));
+    header.append(el("span", "imb-sub", "short origin prompt"));
+    rawBox.appendChild(header);
+
+    const premise = autoArea(node, batch.input.premise, "Enter your raw story / short origin prompt...", (value) => {
+      syncInput(node, batch, value); writeBatch(node, batch);
+    }, "imb-premise");
+    node._imbPremise = premise;
+    const premiseRow = el("div", "imb-premise-row");
+    premiseRow.appendChild(premise);
+    rawBox.appendChild(premiseRow);
+
     const refinedText = String(batch.raw_stories?.[0]?.text || "").trim();
+    const rawActions = el("div", "imb-actions");
     const refineBtn = button(refinedText ? "↻ Refine story" : "✎ Refine story",
-      "Click 1: expand the raw story into a refined story below (base for all prompts)",
+      "Click 1: expand Raw Story into the Refined Story box below",
       async () => {
         const b = readBatch(node);
         state.busy = true;
         render();
         try {
-          const next = await postStage(node, b, "raw", b.raw_stories?.[0]?.text ? "r1" : "");
+          const next = await postStage(node, b, "raw", "r1");
           const generated = String(next?.raw_stories?.[0]?.text || "").trim();
           if (generated) {
             const storyW = imWidget(node, "story");
             if (storyW) { storyW.value = generated; storyW.callback?.(generated); }
+            const planW = imWidget(node, "plan");
+            if (planW && String(planW.value || "").trim()) {
+              try {
+                const p = JSON.parse(planW.value);
+                if (p && typeof p === "object") {
+                  p.story = generated;
+                  p.style = String(imWidget(node, "style")?.value || "");
+                  planW.value = JSON.stringify(p);
+                  planW.callback?.(planW.value);
+                }
+              } catch { /* ignore malformed plan JSON */ }
+            }
             writeBatch(node, next);
           }
         }
@@ -436,34 +464,18 @@ export function createStoryBatchPanel(node, { writerLlm, useStory }) {
         finally { state.busy = false; render(); }
       }, state.busy || !String(batch.input.premise || "").trim());
     refineBtn.classList.add("imb-btn-primary");
-    header.appendChild(refineBtn);
-    content.appendChild(header);
+    rawActions.appendChild(refineBtn);
+    rawBox.appendChild(rawActions);
+    content.appendChild(rawBox);
 
-    const premise = autoArea(node, batch.input.premise, "Enter your raw story / short origin prompt...", (value) => {
-      syncInput(node, batch, value); writeBatch(node, batch);
-    }, "imb-premise");
-    premise.rows = 3;
-    node._imbPremise = premise;
-    const premiseRow = el("div", "imb-premise-row");
-    premiseRow.appendChild(premise);
-    content.appendChild(premiseRow);
-
+    const refinedPanel = el("div", "imb-box");
     const refHeader = el("div", "imb-head");
-    refHeader.style.marginTop = "10px";
     refHeader.append(el("span", "imb-title", "2 · REFINED STORY"));
-    refHeader.append(el("span", "imb-sub", "base for beats, staffage (cast/assets), image prompts & director actions"));
-    const useRefinedBtn = button("✎ Write prompts",
-      "Click 2: generate beats, staffage (cast -> Artist assets), image prompts and director action prompts from Refined Story",
-      () => {
-        const base = String(refinedBox.value || "").trim() || String(premise.value || "").trim();
-        const kind = String(refinedBox.value || "").trim() ? "raw" : "premise";
-        node._imbUseStory?.(base, kind, kind === "raw" ? "r1" : "premise");
-      }, state.busy || (!String(refinedText).trim() && !String(premise.value || "").trim()));
-    useRefinedBtn.classList.add("imb-btn-primary");
-    refHeader.appendChild(useRefinedBtn);
-    content.appendChild(refHeader);
+    refHeader.append(el("span", "imb-sub", "base for cast, image & director prompts"));
+    refinedPanel.appendChild(refHeader);
 
-    const refinedBox = autoArea(node, batch.raw_stories?.[0]?.text || "", "Refined story (generated by Click 1 or write/edit directly)...", (value) => {
+    let useRefinedBtn = null;
+    const refinedBox = autoArea(node, batch.raw_stories?.[0]?.text || "", "Refined story (generated by Refine story or edit directly)...", (value) => {
       const b = readBatch(node);
       if (Array.isArray(b.raw_stories) && b.raw_stories[0]) {
         b.raw_stories[0].text = value;
@@ -472,15 +484,15 @@ export function createStoryBatchPanel(node, { writerLlm, useStory }) {
       const storyW = imWidget(node, "story");
       if (storyW) { storyW.value = value; storyW.callback?.(value); }
       writeBatch(node, b);
+      if (useRefinedBtn) useRefinedBtn.disabled = state.busy || (!String(value || "").trim() && !String(premise.value || "").trim());
     }, "imb-premise");
-    refinedBox.rows = 4;
     const refinedRow = el("div", "imb-premise-row");
     refinedRow.appendChild(refinedBox);
-    content.appendChild(refinedRow);
+    refinedPanel.appendChild(refinedRow);
+
     const styleW = imWidget(node, "style");
+    const refActions = el("div", "imb-actions");
     if (styleW) {
-      const styleRow = el("div", null);
-      styleRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:8px;";
       const lbl = el("span", null, "Style:");
       lbl.style.cssText = "font:600 11px system-ui;color:#aaa;flex:none;";
       const styleIn = el("input", null);
@@ -495,9 +507,20 @@ export function createStoryBatchPanel(node, { writerLlm, useStory }) {
         batch.input.style = styleIn.value;
         writeBatch(node, batch);
       };
-      styleRow.append(lbl, styleIn);
-      content.appendChild(styleRow);
+      refActions.append(lbl, styleIn);
     }
+    useRefinedBtn = button("✎ Write prompts",
+      "Click 2: generate scenes, staffage (cast/assets), image prompts and director actions from Refined Story",
+      () => {
+        const base = String(refinedBox.value || "").trim() || String(premise.value || "").trim();
+        const kind = String(refinedBox.value || "").trim() ? "raw" : "premise";
+        node._imbUseStory?.(base, kind, kind === "raw" ? "r1" : "premise");
+      }, state.busy || (!String(refinedText).trim() && !String(premise.value || "").trim()));
+    useRefinedBtn.classList.add("imb-btn-primary");
+    refActions.appendChild(useRefinedBtn);
+    refinedPanel.appendChild(refActions);
+    content.appendChild(refinedPanel);
+    content.style.cssText = "display:flex;flex-direction:column;gap:10px;";
     root.replaceChildren(content);
   };
 

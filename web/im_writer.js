@@ -16,7 +16,7 @@
 // chain. CSS of the Director board (.imsb-*) comes from im_storyboard.js (import, not copy).
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { fcReviewToast, imWidget, llmCfgOf, llmNodeOf, promptsNodeOf, settingsNodeOf, writerPromptConfig } from "./im_common.js";
+import { fcReviewToast, imBindCanvasPan, imWidget, llmCfgOf, llmNodeOf, promptsNodeOf, settingsNodeOf, writerPromptConfig } from "./im_common.js";
 import { imToggleWidget } from "./im_settings.js";
 import "./im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-cnt, .imsb-pp)
 import { cleanTitle } from "./im_sb_variants.js";
@@ -32,48 +32,48 @@ import {
 // 10 px grid: positions and sizes on 10 px. The board geometry (tile iw x ih, row = ih + 10, film format
 // from the Settings node) is the Director/Cut height system (im_sb_geom.js).
 const CAST_H = 30;   // cast bar (name: look per figure + a rewrite button)
-const IMW_VAR_W = 240; // unified 240px (4:3) column width matching Artist grid cells
+const IMW_VAR_W = SB_CELL_W; // exact 200x150 grid column width matching Artist grid cells
 
 // Draft boxes A-D (text): the letter in its own 18 px head row, the text below, the picked one outlined
 // black. Variant boxes (image prompts / Director actions): number + stale badge + lock + regenerate in
 // the 18 px head row (click head = pick), the editable text below, the picked one outlined black, a
 // locked one darkened.
 const CSS = `
-.imw-d { position:absolute; background:#1b1b1b; border:1px solid #444; border-radius:3px; display:flex;
-  flex-direction:column; cursor:pointer; overflow:visible; }
+.imw-d { position:absolute; background:#1b1b1b; border:1px solid #383838; border-radius:0; display:flex;
+  flex-direction:column; cursor:pointer; overflow:hidden; box-sizing:border-box; }
 .imw-d .hd { height:18px; line-height:18px; font:700 11px system-ui; color:#aaa; padding:0 5px; flex:none; }
-.imw-d .tx { flex:1; min-height:0; overflow:visible; font:12px system-ui; color:#ddd; padding:4px;
+.imw-d .tx { flex:1; min-height:0; overflow:auto; font:12px system-ui; color:#ddd; padding:4px;
   white-space:pre-wrap; word-break:break-word; }
-.imw-d.sel { border:3px solid #000; }
-.imw-v { position:absolute; background:#1b1b1b; border:1px solid #444; border-radius:3px; display:flex;
-  flex-direction:column; cursor:pointer; overflow:visible; }
+.imw-d.sel { border:1px solid #888; }
+.imw-v { position:absolute; background:#1b1b1b; border:1px solid #383838; border-radius:0; box-sizing:border-box; display:flex;
+  flex-direction:column; cursor:pointer; overflow:hidden; }
 .imw-v .hd { height:18px; flex:none; display:flex; align-items:center; gap:5px; font:700 11px system-ui;
   color:#8a8a8a; padding:0 5px; }
-.imw-v .st { font:700 9px system-ui; color:#999; background:#333; border-radius:2px; padding:0 4px; }
+.imw-v .st { font:700 9px system-ui; color:#999; background:#333; border-radius:0; padding:0 4px; }
 .imw-v .lk { margin-left:auto; font:11px system-ui; }
 .imw-v .rg { font:11px system-ui; padding:0 2px; }
 .imw-v .tx { flex:1; min-height:0; overflow:auto; font:12px system-ui; color:#ccc; padding:4px;
   white-space:pre-wrap; word-break:break-word; outline:none; }
-.imw-v .tx:focus { border:1px solid #a78756; }
-.imw-v.sel { border:3px solid #000; }
+.imw-v .tx:focus { outline:1px solid #777; outline-offset:-1px; }
+.imw-v.sel { border-color:#666; }
 .imw-v.lk { background:#242424; }
 .imw-v.lk .tx { color:#999; }
-.imw-a .hd { color:#7f9fc0; }
+.imw-a .hd { color:#9e9e9e; }
 .imw-cnt { display:flex; align-items:center; gap:6px; }
-.imw-cnt input { width:48px; background:#1b1b1b; color:#ddd; border:1px solid #444; border-radius:3px;
+.imw-cnt input { width:48px; background:#1b1b1b; color:#ddd; border:1px solid #444; border-radius:0;
   font:600 12px system-ui; padding:2px 3px; }
 .imw-cnt b { cursor:pointer; padding:0 3px; }
 .imw-cnt b:disabled { opacity:.38; cursor:default; }
 .imsb-pp button { height:18px; padding:0 7px; margin-left:8px; font:600 10px system-ui; }
 .imw-btn-primary { background:#353535 !important; border:1px solid #6a6a6a !important; color:#f0f0f0 !important;
-  font-weight:700 !important; padding:0 12px !important; border-radius:4px !important; }
+  font-weight:700 !important; padding:0 12px !important; border-radius:0 !important; }
 .imw-btn-primary:hover:not(:disabled) { background:#444 !important; border-color:#888 !important; }
 .imw-hdr { position:absolute; top:0; left:0; height:${SB_HDR_H}px; display:flex; align-items:center;
   font:700 11px system-ui; color:#9a9a9a; text-transform:uppercase; letter-spacing:.05em;
   border-bottom:1px solid #383838; }
 .imw-hdr > div { position:absolute; top:0; height:${SB_HDR_H}px; line-height:${SB_HDR_H}px;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px; box-sizing:border-box; }
-.imw-sc { position:absolute; background:#141414; border:1px solid #303030; border-radius:3px; display:flex;
+.imw-sc { position:absolute; background:#141414; border:1px solid #383838; border-radius:0; display:flex;
   flex-direction:column; padding:6px; box-sizing:border-box; gap:6px; overflow:hidden; }
 .imw-sc .hd { height:22px; flex:none; display:flex; align-items:center; gap:6px; font:700 12px system-ui; color:#9e9e9e; }
 .imw-sc .beat { flex:1; min-height:0; overflow:auto; font:12px/1.35 system-ui; color:#808080;
@@ -237,15 +237,15 @@ function writerLlm(node) {
 
 function promptInstructions(node) {
   const panel = el("div", "imw-instructions");
-  panel.style.cssText = "margin:16px 0 0;padding:10px;background:#171717;border:1px solid #383838;border-radius:4px;";
+  panel.style.cssText = "margin:10px 0 0;padding:8px 10px;height:150px;min-height:150px;max-height:150px;box-sizing:border-box;background:#171717;border:1px solid #383838;border-radius:0;display:flex;flex-direction:column;gap:6px;overflow:hidden;";
   const head = el("div", null);
-  head.style.cssText = "display:flex;align-items:center;gap:10px;margin-bottom:8px;";
+  head.style.cssText = "display:flex;flex:none;height:24px;align-items:center;gap:10px;";
   const heading = el("span", null, "LLM Rules (Optional Override)");
   heading.style.cssText = "font:700 12px system-ui;color:#f0f0f0;";
   heading.title = "Optional custom LLM instructions for this Writer. Leave empty to use the built-in defaults.";
   const restore = el("button", null, "↺ Restore defaults");
   restore.type = "button";
-  restore.style.cssText = "margin-left:auto;height:26px;border-radius:4px;border:1px solid #4a4a4a;background:#2b2b2b;color:#ddd;cursor:pointer;font:600 11px system-ui;padding:0 10px;";
+  restore.style.cssText = "margin-left:auto;height:24px;border-radius:0;border:1px solid #4a4a4a;background:#2b2b2b;color:#ddd;cursor:pointer;font:600 11px system-ui;padding:0 10px;";
   restore.title = "Clear custom instructions and restore the built-in defaults";
   restore.onclick = () => {
     node.properties ||= {};
@@ -256,22 +256,24 @@ function promptInstructions(node) {
   };
   head.append(heading, restore);
   panel.appendChild(head);
+  const cols = el("div", null);
+  cols.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;flex:1;min-height:0;";
   const meta = [
-    ["scene_instructions", "Scene Breakdown Rules -> affects Column 1 (Scene · Camera)",
+    ["scene_instructions", "Scene Breakdown Rules (Col 1)",
      "Custom LLM instructions for splitting the story into scenes & camera fields (Column 1: Scene · Camera). Leave empty for default rules."],
-    ["prompt_instructions", "Prompt Rules -> affects Columns 2 & 3 (Image Prompt & Director Prompt)",
+    ["prompt_instructions", "Prompt Rules (Cols 2 & 3)",
      "Custom LLM instructions for Column 2 (Image Prompt) and Column 3 (Director Prompt). Leave empty for default rules."],
   ];
   for (const [key, title, tip] of meta) {
     const label = el("label", null, title);
     label.title = tip;
-    Object.assign(label.style, { display: "block", marginTop: "8px", font: "600 11px system-ui", color: "#bbb" });
+    Object.assign(label.style, { display: "flex", flexDirection: "column", gap: "4px", minHeight: "0", font: "600 11px system-ui", color: "#bbb" });
     const input = el("textarea");
     input.placeholder = "Default rules active (type here only to override)";
     input.title = tip;
-    Object.assign(input.style, { display: "block", width: "100%", minHeight: "44px", marginTop: "4px",
-      boxSizing: "border-box", resize: "vertical", overflow: "auto", background: "#202020",
-      color: "#e3e3e3", border: "1px solid #484848", borderRadius: "3px", padding: "6px", font: "12px/1.4 system-ui" });
+    Object.assign(input.style, { display: "block", width: "100%", flex: "1", minHeight: "0",
+      boxSizing: "border-box", resize: "none", overflow: "auto", background: "#202020",
+      color: "#e3e3e3", border: "1px solid #484848", borderRadius: "0", padding: "5px", font: "11px/1.35 system-ui" });
     input.dataset.instruction = key;
     input.addEventListener("input", () => {
       node.properties ||= {};
@@ -280,8 +282,9 @@ function promptInstructions(node) {
       render(node);
     });
     label.appendChild(input);
-    panel.appendChild(label);
+    cols.appendChild(label);
   }
+  panel.appendChild(cols);
   return panel;
 }
 
@@ -646,13 +649,11 @@ function sceneRow(node, plan, s, i) {
   if (pvars.length) {
     st.board.appendChild(variantBox(node, plan, s, i, "image_prompt", 0, pvars[0], off, top, rowH, i + 1));
   } else {
-    const box = el("div", "imsb-p");
+    const box = el("div", "imw-v");
     box.dataset.sid = s.id;
-    box.style.cssText = `left:${off}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px`;
-    const ed = document.createElement("div");
+    box.style.cssText = `left:${off}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px;box-sizing:border-box;`;
+    const ed = el("div", "tx");
     ed.contentEditable = "true";
-    ed.style.cssText = "flex:1;min-height:0;overflow:visible;background:#1b1b1b;color:#ddd;border:1px solid #444;border-radius:3px;" +
-      "font:12px system-ui;padding:4px;white-space:pre-wrap;word-break:break-word;outline:none;";
     ed.textContent = String(s.edit || "").trim() ? s.edit : imagePrompt(plan, i);
     ed.onkeydown = (e) => e.stopPropagation();
     ed.onblur = () => {
@@ -668,13 +669,11 @@ function sceneRow(node, plan, s, i) {
   if (avars.length) {
     st.board.appendChild(variantBox(node, plan, s, i, "action", 0, avars[0], off2, top, rowH, i + 1));
   } else {
-    const box = el("div", "imsb-p");
+    const box = el("div", "imw-v");
     box.dataset.sid = s.id;
-    box.style.cssText = `left:${off2}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px`;
-    const ed = document.createElement("div");
+    box.style.cssText = `left:${off2}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px;box-sizing:border-box;`;
+    const ed = el("div", "tx");
     ed.contentEditable = "true";
-    ed.style.cssText = "flex:1;min-height:0;overflow:visible;background:#1b1b1b;color:#ddd;border:1px solid #444;border-radius:3px;" +
-      "font:12px system-ui;padding:4px;white-space:pre-wrap;word-break:break-word;outline:none;";
     ed.textContent = String(s.transition || "");
     ed.onkeydown = (e) => e.stopPropagation();
     ed.onblur = () => {
@@ -702,7 +701,7 @@ export function render(node) {
   const { iw, ih, row } = sbGeom(node);
   // Always exactly three 200x200 square columns: Scene · Camera | Image Prompt | Director Prompt
   const totalCols = 3;
-  const w = Math.max(640, up10(2 * SB_MARGIN + totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP));
+  const w = Math.max(660, up10(2 * SB_MARGIN + totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP + 20));
   const ownRowHs = scenes.map(() => SB_CELL_H);
   const rowHs = scenes.map(() => SB_CELL_H);
   const rowTops = [];
@@ -713,14 +712,11 @@ export function render(node) {
   const config = writerPromptConfig(node);
   for (const input of st.instructions.querySelectorAll("[data-instruction]")) {
     if (input !== document.activeElement) input.value = config[input.dataset.instruction];
-    if (input.offsetWidth) {
-      input.style.height = "auto";
-      input.style.height = `${up10(Math.max(72, input.scrollHeight + 4))}px`;
-    }
   }
-  const instructionsH = st.instructions.offsetHeight + 20;
-  const panelH = Math.max(st.panelH || 180, st.storyPanel.root.scrollHeight) + instructionsH;
-  const domH = up10(SB_TOOLBAR_H + h + panelH + 30);
+  const storyPanelH = 310;
+  const instructionsH = 160;
+  const panelH = storyPanelH + 10 + instructionsH;
+  const domH = up10(SB_TOOLBAR_H + h + panelH + 20);
   st.size = { iw, ih, row, castOff: 0, ownRowHs, rowHs, rowTops, w, h, panelH, domH };
   // scene count control: the value is directly editable, the buttons are disabled at the limits
   const cur = scenes.length || (parseInt(imWidget(node, "scenes")?.value, 10) || SCENE_DEFAULT);
@@ -733,7 +729,7 @@ export function render(node) {
   st.board.style.height = `${h}px`;
   // Column headers right above Scene 1
   const hdr = el("div", "imw-hdr");
-  hdr.style.width = `${w - 2 * SB_MARGIN}px`;
+  hdr.style.width = `${totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP}px`;
   const colTitles = ["Scene · Camera", "Image Prompt", "Director Prompt"];
   colTitles.forEach((title, idx) => {
     const col = el("div", null, title);
@@ -759,6 +755,7 @@ export function render(node) {
 function addWriter(node) {
   if (node._imw) return;
   const root = el("div", "imsb");
+  imBindCanvasPan(root);
   const storyPanel = createStoryBatchPanel(node, {
     writerLlm,
     useStory: async (text, source) => {
@@ -769,8 +766,10 @@ function addWriter(node) {
       const current = readPlan(node);
       if (current) {
         const next = setSceneCount(current, imWidget(node, "scenes")?.value ?? current.n);
-        const changed = next.story !== text;
+        const nextStyle = String(imWidget(node, "style")?.value || "");
+        const changed = next.story !== text || String(next.style || "") !== nextStyle;
         next.story = text;
+        next.style = nextStyle;
         next.story_source = structuredClone(source);
         if (changed) {
           for (const scene of [...next.scenes, ...(next.scene_archive || [])]) {

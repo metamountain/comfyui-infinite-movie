@@ -438,8 +438,12 @@ def write_fields(cfg: dict, plan: dict, k, ask=None) -> dict:
     s = out["scenes"][k]
     for f in ("subject", "object", "action", "foreground", "background", "style"):
         s[f] = str(d.get(f) or "").strip()
+    if not isinstance(s.get("camera"), dict):
+        s["camera"] = {k: "" for k in CAMERA_KEYS}
     for f in CAMERA_KEYS:
         s["camera"][f] = str(cam.get(f) or "").strip()
+    if not s.get("shot_auto", True) and str(s.get("shot") or "").strip():
+        s["camera"]["shot"] = str(s["shot"]).strip()
     if not s["style"]:
         s["style"] = str(plan.get("style") or "")
     state = d.get("state") if isinstance(d.get("state"), dict) else {}

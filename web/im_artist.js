@@ -11,7 +11,7 @@
 // comes from im_storyboard.js (import, not copy); the new classes are .ima-* (gray/black only).
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { fcReviewToast, fcQueueFixedSeeds, getLink, imWidget, llmCfgOf, llmNodeOf, settingsNodeOf, writerPromptConfig } from "./im_common.js";
+import { fcReviewToast, fcQueueFixedSeeds, getLink, imBindCanvasPan, imWidget, llmCfgOf, llmNodeOf, settingsNodeOf, writerPromptConfig } from "./im_common.js";
 import { revision, addAsset, setVariantPick, mergeResponse } from "./im_storyboard_state.js";
 import "./im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-bd)
 import { cleanTitle } from "./im_sb_variants.js";
@@ -29,29 +29,29 @@ const CSS = `
 .ima-hb { position:absolute; left:4px; right:4px; top:4px; display:flex; gap:4px; z-index:5;
   opacity:0; pointer-events:none; transition:opacity 0.15s; }
 .imsb-t:hover .ima-hb { opacity:1; pointer-events:auto; }
-.ima-hb button { flex:1; min-width:0; height:24px; border-radius:3px; border:1px solid #4a4a4a;
+.ima-hb button { flex:1; min-width:0; height:24px; border-radius:0; border:1px solid #4a4a4a;
   background:#2b2b2be6; color:#ddd; cursor:pointer; font:600 12px system-ui; padding:0; }
 .ima-hb button:hover { background:#383838; }
 .ima-chips { position:absolute; left:4px; right:4px; bottom:4px; display:flex; flex-wrap:wrap; gap:3px; z-index:4; }
-.ima-chip { background:#000a; border:1px solid #4a4a4a; border-radius:3px; padding:0 5px; line-height:16px;
+.ima-chip { background:#000a; border:1px solid #4a4a4a; border-radius:0; padding:0 5px; line-height:16px;
   font:600 10px system-ui; color:#ddd; cursor:pointer; }
 .ima-chip:hover { background:#383838; }
-.imsb-t.ima-sel { border:3px solid #000; } /* the picked variant, outlined black */
+.imsb-t.ima-sel { border:1px solid #888; }
 .ima-row { position:absolute; left:0; display:grid; gap:${GRID_COL_GAP}px; align-items:stretch; }
 .ima-cell { width:${GRID_CELL_W}px; min-height:${GRID_CELL_H}px; box-sizing:border-box; padding:6px; display:flex; flex-direction:column;
-  gap:6px; color:#ddd; background:#1b1b1b; border:1px dashed #444; border-radius:3px; cursor:pointer; overflow:hidden; }
+  gap:6px; color:#ddd; background:#1b1b1b; border:1px solid #383838; border-radius:0; cursor:pointer; overflow:hidden; }
 .ima-cell.has-content { border-style:solid; }
-.ima-cell.picked { border:2px solid #000; padding:7px; }
+.ima-cell.picked { border-color:#777; }
 .ima-cell-h { min-height:18px; flex:none; display:flex; align-items:center; gap:6px; color:#aaa; font:700 11px system-ui; }
 .ima-cell-mark { margin-left:auto; color:#aaa; font:10px system-ui; }
 .ima-cell-text { flex:1; min-height:0; color:#ddd; font:12px/1.35 system-ui; white-space:pre-wrap; word-break:break-word; overflow:auto; }
-.ima-cell-image { width:100%; flex:1; min-height:0; align-self:center; background:#141414; border:1px dashed #383838; display:flex;
+.ima-cell-image { width:100%; flex:1; min-height:0; align-self:center; background:#141414; border:1px solid #383838; display:flex;
   align-items:center; justify-content:center; color:#777; font:11px system-ui; overflow:hidden; }
 .ima-cell-image img { width:100%; height:100%; object-fit:contain; display:block; }
 .ima-cell-stale { color:#c99b51; font:10px system-ui; }
 .ima-cell-actions { display:flex; justify-content:flex-end; gap:10px; }
 .ima-save { min-width:80px; height:30px; box-sizing:border-box; padding:0 10px; border:1px solid #555;
-  border-radius:3px; background:#292929; color:#ddd; cursor:pointer; font:600 11px system-ui; }
+  border-radius:0; background:#292929; color:#ddd; cursor:pointer; font:600 11px system-ui; }
 .ima-save:hover { background:#383838; }
 .ima-save:disabled { color:#777; cursor:default; }
 .ima-assets { position:absolute; left:0; right:0; display:flex; flex-direction:column; gap:10px; }
@@ -63,15 +63,17 @@ const CSS = `
 .ima-assets-title { flex:0 0 30px; height:30px; display:flex; align-items:center; padding:0 10px;
   border-bottom:1px solid #383838; color:#ddd; font:700 12px system-ui; letter-spacing:.04em; }
 .ima-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,200px); gap:10px; width:100%; }
-.ima-asset { position:relative; width:200px; height:auto; display:flex; flex-direction:column; gap:6px; }
-.ima-asset-prompt { box-sizing:border-box; width:200px; height:42px; flex:0 0 42px; overflow:auto; padding:4px;
-  border:1px solid #494b4f; background:#303235; color:#c8c4cc; font:11px/1.3 system-ui; white-space:pre-wrap; }
-.ima-asset-preview { box-sizing:border-box; width:200px; height:150px; flex:0 0 150px; margin-left:0; object-fit:contain;
-  border:1px solid #55575a; background:#080808; display:block; }
+.ima-asset { position:relative; width:200px; height:310px; min-height:310px; max-height:310px;
+  box-sizing:border-box; padding:4px; display:flex; flex-direction:column; gap:3px;
+  background:#171717; border:1px solid #383838; border-radius:0; overflow:hidden; }
+.ima-asset-prompt { box-sizing:border-box; width:100%; flex:1; min-height:28px; overflow:auto; padding:3px 4px;
+  border:1px solid #383838; border-radius:0; background:#202020; color:#ddd; font:11px/1.25 system-ui; white-space:pre-wrap; resize:none; }
+.ima-asset-preview { box-sizing:border-box; width:100%; height:110px; flex:0 0 110px; margin-left:0; object-fit:contain;
+  border:1px solid #383838; background:#080808; display:block; }
 .ima-asset-note { position:absolute; left:10px; bottom:10px; padding:5px 10px; background:#000b;
   color:#ddd; font:10px system-ui; }
 .ima-reference { min-height:150px; padding:6px; gap:6px; justify-content:center;
-  background:#000; border:1px solid #454545; }
+  background:#000; border:1px solid #383838; }
 .ima-reference-empty { display:flex; width:100%; height:100%; align-items:center; justify-content:center;
   color:#454545; font:12px system-ui; }
 .ima-reference-head { height:20px; flex:0 0 20px; color:#999; font:700 10px system-ui; }
@@ -90,14 +92,13 @@ const CSS = `
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: `
-.ima-assets{height:auto;min-height:200px}.ima-assets-title{gap:8px}.ima-assets-grid{grid-template-columns:repeat(auto-fill,200px);gap:10px;width:100%}
-.ima-asset{width:200px;height:auto;min-height:200px;gap:4px}.ima-asset input,.ima-asset select{min-width:0;background:#222;color:#ddd;border:1px solid #555}
-.ima-asset-head,.ima-controls{display:flex;flex-wrap:wrap;gap:3px}.ima-asset-head input{width:110px}.ima-controls button{font:10px system-ui;background:#292929;color:#ddd;border:1px solid #555;cursor:pointer}
-.ima-asset-prompt{resize:none;overflow:auto;white-space:pre-wrap;flex-basis:auto;min-height:42px}.ima-asset-preview{flex-shrink:0}.ima-field-status{font:10px system-ui;color:#c99;max-width:200px;overflow-wrap:anywhere}
+.ima-assets{height:auto;min-height:200px}.ima-assets-title{gap:6px}.ima-assets-grid{grid-template-columns:repeat(auto-fill,200px);gap:10px;width:100%}
+.ima-asset input,.ima-asset select{min-width:0;background:#222;color:#ddd;border:1px solid #484848;border-radius:0;font:11px system-ui;height:20px}
+.ima-asset-head,.ima-controls{display:flex;flex-wrap:wrap;gap:2px;flex:none}.ima-asset-head input{flex:1;min-width:0}.ima-controls button{font:10px/14px system-ui;background:#292929;color:#ddd;border:1px solid #484848;border-radius:0;cursor:pointer;padding:1px 4px}
+.ima-field-status{font:10px system-ui;color:#bbb;max-width:200px;overflow-wrap:anywhere}
 .ima-cell>.ima-controls{position:relative;z-index:4;margin-top:auto}.ima-image-cell>.ima-controls{position:absolute;bottom:28px;left:5px;right:5px}
 .ima-cell textarea{width:100%;min-height:70px;flex:none;box-sizing:border-box;background:#222;color:#ddd;font:11px system-ui;resize:none;overflow:hidden}
-.ima-cell.editing{height:auto!important;max-height:none;overflow:visible}
-.ima-reference-grid>span{position:relative}.ima-reference-grid button{position:absolute;right:0;bottom:0;font:9px system-ui}.ima-reference.land{border-color:#9ca}.ima-reference.ref-error{border:2px solid #e55}
+.ima-reference-grid>span{position:relative}.ima-reference-grid button{position:absolute;right:0;bottom:0;font:9px system-ui}.ima-reference.land{border-color:#777}.ima-reference.ref-error{border-color:#888}
 ` }));
 
 const el = (tag, cls, txt) => {
@@ -397,8 +398,8 @@ function cell(node, title, text, { selected = false, content = false, stale = fa
   if (text) card.appendChild(el("div", "ima-cell-text", text));
   if (stale) card.appendChild(el("div", "ima-cell-stale", "Image belongs to an earlier prompt"));
   if (onClick) {
+    card.dataset.clickable = "1";
     card.onclick = (event) => { event.stopPropagation(); onClick(); };
-    card.onpointerdown = (event) => event.stopPropagation();
   } else if (!text) card.appendChild(el("div", "ima-cell-text", "Waiting for Writer"));
   return card;
 }
@@ -480,9 +481,9 @@ function sceneRow(node, plan, scene, sceneIndex, counts) {
         actionButton(controls,"Edit",()=>{
           if(card.querySelector("textarea"))return;
           card.classList.add('editing');
-          const input=textField(`${scene.id}:image-edit:${k}`,promptText);input.style.cssText="position:relative;margin-top:35px;width:190px;z-index:6";
+          const input=textField(`${scene.id}:image-edit:${k}`,promptText);input.style.cssText="position:relative;flex:1;min-height:0;width:100%;z-index:6;resize:none;";
           const actions=el("div","ima-controls");actions.style.cssText="position:relative;z-index:6";
-          actionButton(actions,"Apply",()=>requestImages(node,[[scene.id,k]],"edit",input.value));actionButton(actions,"Cancel",()=>render(node));card.append(input,actions);sizeTextField(input);layoutRows(node);input.focus();
+          actionButton(actions,"Apply",()=>requestImages(node,[[scene.id,k]],"edit",input.value));actionButton(actions,"Cancel",()=>render(node));card.append(input,actions);input.focus();
         });
         actionButton(controls, "Closer", () => requestImages(node, [[scene.id, k]], "closer"));
         actionButton(controls, "Wider", () => requestImages(node, [[scene.id, k]], "wider"));
@@ -490,8 +491,9 @@ function sceneRow(node, plan, scene, sceneIndex, counts) {
       }
       const req = (plan.pending_requests || []).find(r => r.item_id === scene.id && r.variant_id === `${scene.id}-i${k + 1}`);
       if (req) controls.appendChild(el("span", "ima-field-status", req.status || "pending"));
-      const failure = (plan.artist_requests || []).findLast?.(r => r.item_id === scene.id && r.variant_id === `${scene.id}-i${k + 1}` && r.status !== "done");
-      if (!req && failure) { controls.appendChild(el("span", "ima-field-status", failure.error || failure.status)); actionButton(controls, "Retry", () => requestImages(node, [[scene.id, k]], failure.op)); }
+      const lastReq = (plan.artist_requests || []).findLast?.(r => r.item_id === scene.id && r.variant_id === `${scene.id}-i${k + 1}`);
+      const failure = lastReq && lastReq.status !== "done" ? lastReq : null;
+      if (!req && failure) { controls.appendChild(el("span", "ima-field-status", failure.error || failure.status)); actionButton(controls, "Retry", () => requestImages(node, [[scene.id, k]], failure.op, failure.op === "edit" ? failure.prompt : null)); }
       card.appendChild(controls);
     }
     const file = String(variant?.file || "").trim();
@@ -881,7 +883,7 @@ function referenceCell(node,plan,scene,sceneIndex) {
     const grid=el("div","ima-reference-grid");
     for(const [k,id] of refs.entries()) {
       const asset=itemById(plan,id), span=el("span"), img=el("img");img.src=variantUrl(plan,asset,pickedIndex(asset));img.alt=`${k+1}. ${asset?.name || id}`;span.title=k===0 ? `${img.alt} (#1 primary / composition)` : `${img.alt} (click or drag to swap with #1)`;span.tabIndex=0;
-      const badge=el("b",null,String(k+1));badge.style.cssText=`position:absolute;left:2px;top:2px;padding:0 4px;font:700 10px/14px system-ui;border-radius:2px;background:${k===0?"#a78756":"#000b"};color:${k===0?"#000":"#ddd"};pointer-events:none;`;
+      const badge=el("b",null,String(k+1));badge.style.cssText=`position:absolute;left:2px;top:2px;padding:0 4px;font:700 10px/14px system-ui;border-radius:2px;background:${k===0?"#ddd":"#000b"};color:${k===0?"#111":"#ddd"};pointer-events:none;`;
       span.draggable=true;span.ondragstart=e=>{e.dataTransfer.setData("application/x-im-asset",JSON.stringify({id,from:scene.id}));e.dataTransfer.effectAllowed="move";};
       span.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-im-asset")){e.preventDefault();e.stopPropagation();}};
       span.ondrop=e=>{
@@ -978,7 +980,7 @@ export function render(node) {
   const columns = counts.prompts + REFERENCE_COLUMNS + counts.images + counts.actions;
   const rows = scenes.length;
   const boardW = columns * GRID_CELL_W + Math.max(0, columns - 1) * GRID_COL_GAP;
-  const wpx = up10(2 * SB_MARGIN + boardW);
+  const wpx = up10(2 * SB_MARGIN + boardW + 20);
   st.board.style.width = `${boardW}px`;
   st.board.replaceChildren();
   // Column headers right above Scene 1 (aligned 1:1 with Writer)
@@ -1015,10 +1017,12 @@ export function render(node) {
   const assets = sceneAssetsPanel(node, plan);
   st.assetsEl = assets;
   st.board.appendChild(assets);
-  assets.querySelectorAll("textarea").forEach(sizeTextField);
   const assetsTop = up10(sceneTop + sceneH);
   assets.style.top = `${assetsTop}px`;
-  const assetsH = up10(Math.max((plan?.cast?.length ? 340 : 0), assets.offsetHeight));
+  const colsAvail = Math.max(1, Math.floor((boardW + 10) / 210));
+  const assetRows = plan?.cast?.length ? Math.ceil(plan.cast.length / colsAvail) : 0;
+  const gridH = assetRows ? assetRows * 310 + (assetRows - 1) * 10 : 0;
+  const assetsH = assetRows ? up10(40 + gridH) : 40;
   const h = up10(assetsTop + assetsH);
   st.size = { iw, ih, row, castOff, w: wpx, h, ownRowHs, rowHs, domH: up10(SB_TOOLBAR_H + h + 24) };
   // RENDER n: the variants with an empty file (cast + scenes)
@@ -1031,7 +1035,7 @@ export function render(node) {
   // The board's children are absolutely positioned, so the board (and the .imsb DOM widget) would
   // otherwise shrink to the toolbar width and the variant tiles would overflow the board's right edge.
   // Pin the board to the node width minus the .imsb padding so every tile stays inside it.
-  st.board.style.width = `${wpx - 2 * SB_MARGIN}px`;
+  st.board.style.width = `${boardW}px`;
   // Row cards are content-sized and top-aligned; a long prompt grows its own card while short cards
   // remain 200 px tall. Row and column gaps, node dimensions and toolbar offset stay on the 10 px grid.
   // task 196: re-layout the groups (debounced) only when the node size actually changed
@@ -1050,6 +1054,7 @@ export function render(node) {
 function addArtist(node) {
   if (node._ima) return;
   const root = el("div", "imsb");
+  imBindCanvasPan(root);
   const tb = el("div", "imsb-tb");
   const bRender = el("button", null, "Generate pending images (0)");
   bRender.title = "Queue the pending variants (cast + scenes) through the image engine (full queue, like the Director)";
@@ -1067,7 +1072,7 @@ function addArtist(node) {
   root.append(tb, board);
   const st = node._ima = { root, board, bRender, status, size: null, sig: "", w: 0 };
   node._imaRender = () => render(node);
-  const height = () => st.size?.domH || up10(SB_TOOLBAR_H + 4 * sbGeom(node).row + 24);
+  const height = () => (st.size?.domH || up10(SB_TOOLBAR_H + 4 * sbGeom(node).row + 24)) + (st._sbPad || 0);
   const dw = node.addDOMWidget("im_artist", "div", root, { serialize: false, getMinHeight: height, getMaxHeight: height });
   dw.serialize = false;   // the option alone does not keep it out of widgets_values (would drop all values on load)
   Object.defineProperty(dw, "width", { get: () => node.size[0], set() {}, configurable: true });

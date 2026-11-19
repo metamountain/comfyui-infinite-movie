@@ -17,8 +17,8 @@ import { filmAspect, filmSquare } from "./im_viewer.js";
 const T = 30;        // node title bar
 const HEAD = 80;     // group header: title (32) + room for the node badge (#id …)
 const PAD = 20;      // margin left/right/bottom
-const GAP = 40;      // between groups
-const NGAP = 40;     // between nodes in a group
+const GAP = 20;      // uniform gap between groups (matches PAD)
+const NGAP = 20;     // uniform gap between nodes inside a group
 const MINW = 440;    // minimum width of a group
 // user 2026-11-15 ("graph and players maximised to the format, height variable, width fixed"): one fixed width for
 // every player column (Cut's preview + analysis, Even Motion, Upscale, GIF) - variants only widen Cut itself
@@ -175,7 +175,7 @@ function fcStoryboardLayout(g, second = false) {
   // both sides, HELP_H tall; the engine help sits on the LEFT of the engine group.
   const notes = (g._nodes || []).filter((n) => isNote(n) && isHelp(n));
   const helpFor = (title) => notes.find((n) => helpFits(n, { title })) || null;
-  const HELP_H = 270;
+  const HELP_H = 120;
   // One group per role: help on top, nodes stacked below at their natural size (never stretched - the
   // Writer/Artist boards re-render to their exact width and would fight a stretch).
   const placeCol = (title, color, nodes, x, y) => {
@@ -268,6 +268,8 @@ export function fcWorkflowLayout(director, second = false) {
     fcStoryboardLayout(g, second);
     return;
   }
+  if (!director) director = (g._nodes || []).find((n) => (n.comfyClass || n.type) === "InfiniteMovieRender");
+  if (!director) return;
   // Adapt Choose to the current shot count, then measure.
   fcChooseRefreshAll();
   // user 2026-11-15 ("all my nodes, MM nodes too, on the 10 grid"): every node's size rounded up to R first
@@ -462,13 +464,16 @@ export function fcWorkflowLayout(director, second = false) {
   const H456 = up(Math.max(sizes[3][1], upNeed, gifNeed));
   placeCutCol();
   const H123 = up(Math.max(sizes[DIR][1], sizes[CUT][1], bottom123 - Y + PAD));
-  row.forEach(([grp, ns], k) => {
+  const cutBottom = row[CUT][0]
+    ? Math.max(...row[CUT][1].map((n) => n.pos[1] + n.size[1]), ...cutAnas.map((n) => n.pos[1] + n.size[1]), Y + HEAD + PAD) - Y + PAD
+    : sizes[CUT][1];
+  row.forEach(([grp], k) => {
     if (!grp) return;
-    const h = k === SET ? sizes[SET][1] : (k <= CUT ? H123 : sizes[k][1]);
+    const h = k === SET ? sizes[SET][1] : (k === DIR ? H123 : (k === CUT ? cutBottom : sizes[k][1]));
     grp.size = [sizes[k][0], up(h)];
   });
-  // Film player(s) of 6 and 7 sit at the bottom edge of their group (user: "films at the bottom"); 6 is 1-3 tall, 7 is 4-6 tall
-  for (const [fs, hh] of [[cutFilms.length === 1 && cut.length ? [] : cutFilms, H123], [asmFilms, H456]]) { let b = Y + hh - PAD; for (const f of [...fs].reverse()) { f.pos = [f.pos[0], b - f.size[1]]; b -= T + f.size[1] + NGAP; } }
+  // Film player(s) of 6 and 7 sit at the bottom edge of their group
+  for (const [fs, hh] of [[cutFilms.length === 1 && cut.length ? [] : cutFilms, cutBottom], [asmFilms, sizes[3][1]]]) { let b = Y + hh - PAD; for (const f of [...fs].reverse()) { f.pos = [f.pos[0], b - f.size[1]]; b -= T + f.size[1] + NGAP; } }
   // user 2026-11-13 ("never collapse the graph, always open"): Even Motion reaches down to its Film player, so its
   // analysis graph (image preview below the widgets) always has room inside group 7 - also before the first run
   for (const a of asm) {
@@ -485,11 +490,11 @@ export function fcWorkflowLayout(director, second = false) {
     if (upHelp) upHelp.pos = [x + (w - upHelp.size[0]) / 2, Y + HEAD + T];
     const dx = x + PAD - minX, dy = Y + HEAD + helpH(upHelp) - minY;
     for (const n of ms) n.pos = [n.pos[0] + dx, n.pos[1] + dy];
-    // Film player(s) at the bottom edge, level with the one in 7
-    let b = Y + H456 - PAD;
+    // Film player(s) at the bottom edge of Upscale
+    let b = Y + up(upNeed) - PAD;
     for (const f of upBlock.length ? [...upFilms].reverse() : []) { f.pos = [x + PAD, b - f.size[1]]; b -= T + f.size[1] + NGAP; }
     upGrp.pos = [x, Y];
-    upGrp.size = [w, H456];
+    upGrp.size = [w, up(upNeed)];
   }
   // 9 Movie to GIF right of 8 (or of 7 without Upscale): help on top, GIF node(s) one under another, row height
   if (gifGrp && gifNodes.length) {
@@ -539,4 +544,5 @@ export function fcScheduleLayout() {
 // Test hook (tools/sb_layout_test.py): the storyboard workflow has no AUTO LAYOUT button
 // (that one lives on the Director, which the storyboard workflow does not have).
 window.__imAutoLayout = fcWorkflowLayout;
+window.__imScheduleLayout = fcScheduleLayout;
 
