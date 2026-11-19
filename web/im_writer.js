@@ -699,9 +699,10 @@ export function render(node) {
   const scenes = plan ? plan.scenes.filter((s) => s && typeof s === "object") : [];
   const cast = plan ? (plan.cast || []).filter((c) => c && typeof c === "object") : [];
   const { iw, ih, row } = sbGeom(node);
-  // Always exactly three 200x200 square columns: Scene · Camera | Image Prompt | Director Prompt
+  // Always three Option-2 columns (190x150 + 10px gap = 200px canvas pitch -> 590px inner + 20px host margin = 610px)
   const totalCols = 3;
-  const w = Math.max(660, up10(2 * SB_MARGIN + totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP + 20));
+  const boardW = totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP;
+  const w = Math.max(610, up10(2 * SB_MARGIN + boardW));
   const ownRowHs = scenes.map(() => SB_CELL_H);
   const rowHs = scenes.map(() => SB_CELL_H);
   const rowTops = [];
@@ -729,7 +730,7 @@ export function render(node) {
   st.board.style.height = `${h}px`;
   // Column headers right above Scene 1
   const hdr = el("div", "imw-hdr");
-  hdr.style.width = `${totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP}px`;
+  hdr.style.width = `${boardW}px`;
   const colTitles = ["Scene · Camera", "Image Prompt", "Director Prompt"];
   colTitles.forEach((title, idx) => {
     const col = el("div", null, title);
@@ -754,7 +755,7 @@ export function render(node) {
 
 function addWriter(node) {
   if (node._imw) return;
-  const root = el("div", "imsb");
+  const root = el("div", "imsb imsb-zero");
   imBindCanvasPan(root);
   const storyPanel = createStoryBatchPanel(node, {
     writerLlm,

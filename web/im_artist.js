@@ -62,8 +62,8 @@ const CSS = `
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px; box-sizing:border-box; }
 .ima-assets-title { flex:0 0 30px; height:30px; display:flex; align-items:center; padding:0 10px;
   border-bottom:1px solid #383838; color:#ddd; font:700 12px system-ui; letter-spacing:.04em; }
-.ima-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,200px); gap:10px; width:100%; }
-.ima-asset { position:relative; width:200px; height:310px; min-height:310px; max-height:310px;
+.ima-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,190px); gap:10px; width:100%; }
+.ima-asset { position:relative; width:190px; height:310px; min-height:310px; max-height:310px;
   box-sizing:border-box; padding:4px; display:flex; flex-direction:column; gap:3px;
   background:#171717; border:1px solid #383838; border-radius:0; overflow:hidden; }
 .ima-asset-prompt { box-sizing:border-box; width:100%; flex:1; min-height:28px; overflow:auto; padding:3px 4px;
@@ -92,10 +92,10 @@ const CSS = `
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: `
-.ima-assets{height:auto;min-height:200px}.ima-assets-title{gap:6px}.ima-assets-grid{grid-template-columns:repeat(auto-fill,200px);gap:10px;width:100%}
+.ima-assets{height:auto;min-height:200px}.ima-assets-title{gap:6px}.ima-assets-grid{grid-template-columns:repeat(auto-fill,190px);gap:10px;width:100%}
 .ima-asset input,.ima-asset select{min-width:0;background:#222;color:#ddd;border:1px solid #484848;border-radius:0;font:11px system-ui;height:20px}
 .ima-asset-head,.ima-controls{display:flex;flex-wrap:wrap;gap:2px;flex:none}.ima-asset-head input{flex:1;min-width:0}.ima-controls button{font:10px/14px system-ui;background:#292929;color:#ddd;border:1px solid #484848;border-radius:0;cursor:pointer;padding:1px 4px}
-.ima-field-status{font:10px system-ui;color:#bbb;max-width:200px;overflow-wrap:anywhere}
+.ima-field-status{font:10px system-ui;color:#bbb;max-width:190px;overflow-wrap:anywhere}
 .ima-cell>.ima-controls{position:relative;z-index:4;margin-top:auto}.ima-image-cell>.ima-controls{position:absolute;bottom:28px;left:5px;right:5px}
 .ima-cell textarea{width:100%;min-height:70px;flex:none;box-sizing:border-box;background:#222;color:#ddd;font:11px system-ui;resize:none;overflow:hidden}
 .ima-reference-grid>span{position:relative}.ima-reference-grid button{position:absolute;right:0;bottom:0;font:9px system-ui}.ima-reference.land{border-color:#777}.ima-reference.ref-error{border-color:#888}
@@ -980,7 +980,7 @@ export function render(node) {
   const columns = counts.prompts + REFERENCE_COLUMNS + counts.images + counts.actions;
   const rows = scenes.length;
   const boardW = columns * GRID_CELL_W + Math.max(0, columns - 1) * GRID_COL_GAP;
-  const wpx = up10(2 * SB_MARGIN + boardW + 20);
+  const wpx = up10(2 * SB_MARGIN + boardW);
   st.board.style.width = `${boardW}px`;
   st.board.replaceChildren();
   // Column headers right above Scene 1 (aligned 1:1 with Writer)
@@ -1019,7 +1019,7 @@ export function render(node) {
   st.board.appendChild(assets);
   const assetsTop = up10(sceneTop + sceneH);
   assets.style.top = `${assetsTop}px`;
-  const colsAvail = Math.max(1, Math.floor((boardW + 10) / 210));
+  const colsAvail = Math.max(1, Math.floor((boardW + 10) / 200));
   const assetRows = plan?.cast?.length ? Math.ceil(plan.cast.length / colsAvail) : 0;
   const gridH = assetRows ? assetRows * 310 + (assetRows - 1) * 10 : 0;
   const assetsH = assetRows ? up10(40 + gridH) : 40;
@@ -1053,7 +1053,7 @@ export function render(node) {
 
 function addArtist(node) {
   if (node._ima) return;
-  const root = el("div", "imsb");
+  const root = el("div", "imsb imsb-zero");
   imBindCanvasPan(root);
   const tb = el("div", "imsb-tb");
   const bRender = el("button", null, "Generate pending images (0)");

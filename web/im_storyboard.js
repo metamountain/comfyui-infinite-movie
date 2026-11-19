@@ -22,6 +22,7 @@ const GAP = 10, PROMPT_W = 250, PROMPT_V_W = 200, TOOLBAR_H = 70, MARGIN = 10;  
 
 const CSS = `
 .imsb { position:relative; font:12px system-ui,sans-serif; color:#ddd; box-sizing:border-box; padding:0 ${MARGIN}px; }
+.imsb.imsb-zero { padding:0; }
 .imsb * { box-sizing:border-box; }
 .imsb-tb { display:flex; flex-wrap:wrap; gap:6px; min-height:36px; margin-bottom:6px; align-content:flex-start; }
 .imsb-tb button, .imsb-cnt { height:30px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd; cursor:pointer; font:600 12px system-ui; padding:0 12px; }

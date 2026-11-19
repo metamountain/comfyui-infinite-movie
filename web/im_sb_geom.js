@@ -2,7 +2,7 @@
 import { boardGeometry } from "./im_storyboard_model.js";
 import { boardFormat } from "./im_storyboard_io.js";
 import { settingsNodeOf, getLink } from "./im_common.js";
-export const SB_GAP = 10, SB_MARGIN = 10, SB_CELL_W = 200, SB_CELL_H = 150, SB_PROMPT_W = 200, SB_DRAFT_W = 200, SB_TOOLBAR_H = 44, SB_HDR_H = 22;
+export const SB_GAP = 10, SB_MARGIN = 10, SB_CELL_W = 190, SB_CELL_H = 150, SB_PROMPT_W = 190, SB_DRAFT_W = 190, SB_TOOLBAR_H = 44, SB_HDR_H = 22;
 // The node whose Settings decide the format: own settings input, else the Writer behind `sync` (Artist).
 export function sbFormatNode(node) {
   if (settingsNodeOf(node)) return node;
@@ -16,7 +16,7 @@ export function sbGeom(node) {
   return { fmt, iw, ih, row };
 }
 export const sbSig = (node) => { const g = sbGeom(node); return `${g.fmt.w}x${g.fmt.h}`; };
-export const up10 = (v) => Math.ceil(v / 20) * 20;
+export const up10 = (v) => Math.ceil(v / 10) * 10;
 export const up100 = (v) => Math.ceil(v / 100) * 100;
 
 // Measure each board against its own DOM minimum; synchronized node sizes are outputs only.
