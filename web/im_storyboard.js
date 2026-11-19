@@ -21,13 +21,8 @@ import { alignTwins } from "./im_twin.js";
 const GAP = 10, PROMPT_W = 250, PROMPT_V_W = 200, TOOLBAR_H = 70, MARGIN = 10;   // PROMPT_V_W: each extra variant field
 
 const CSS = `
-.dom-widget:has(> .imsb) { pointer-events:none !important; }
-.imsb { position:relative; font:12px system-ui,sans-serif; color:#ddd; box-sizing:border-box; padding:0 ${MARGIN}px; pointer-events:none; }
+.imsb { position:relative; font:12px system-ui,sans-serif; color:#ddd; box-sizing:border-box; padding:0 ${MARGIN}px; }
 .imsb * { box-sizing:border-box; }
-.imsb button, .imsb input, .imsb select, .imsb textarea, .imsb a, .imsb [contenteditable="true"],
-.imsb .ima-reference, .imsb .ima-asset-preview, .imsb .ima-cell[data-clickable="1"],
-.imsb .imw-d, .imsb .imw-v .hd, .imsb .imw-sc .ct, .imsb .imsb-t, .imsb .ima-hb,
-.imsb .ima-chips, .imsb .imsb-p, .imsb .imw-cnt b, .imsb .imsb-cnt b { pointer-events:auto; }
 .imsb-tb { display:flex; flex-wrap:wrap; gap:6px; min-height:36px; margin-bottom:6px; align-content:flex-start; }
 .imsb-tb button, .imsb-cnt { height:30px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd; cursor:pointer; font:600 12px system-ui; padding:0 12px; }
 .imsb-tb button:hover:not(:disabled) { background:#383838; }

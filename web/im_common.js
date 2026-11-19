@@ -392,93 +392,74 @@ export function fcChooseRedoTokens(node) {
   return out;
 }
 
-// Allow canvas pan (middle-drag everywhere, left-drag on empty grey / passive / unfocused card areas,
-// wheel zoom when not scrolling inside a field) across DOM widgets mounted above <canvas>.
+// Global inversion CSS: passive DOM frames pass pointer/wheel directly to <canvas>;
+// only real interactive controls stay clickable.
+{
+  const st = document.createElement("style");
+  st.textContent = `
+    .dom-widget:has(> [data-im-dom="1"]), [data-im-dom="1"] { pointer-events: none !important; }
+    [data-im-dom="1"] :is(
+      button, input, select, textarea, a, label,
+      video[src], [contenteditable="true"], [draggable="true"], [data-im-click="1"],
+      .ima-reference, .ima-asset-preview, .ima-cell[data-clickable="1"],
+      .imw-d, .imw-v .hd, .imw-sc .ct, .imsb-t, .ima-hb, .ima-chips,
+      .imsb-p, .imw-cnt b, .imsb-cnt b
+    ) { pointer-events: auto; }
+  `;
+  document.head.appendChild(st);
+}
+
+// Forward canvas pan (middle-drag everywhere, left-drag on non-editable cards/surfaces) & wheel zoom.
 export function imBindCanvasPan(root) {
   if (!root || root._imPanBound) return;
   root._imPanBound = true;
-  const applyHostPointer = () => {
-    const host = root.parentElement;
-    if (host && host.style.pointerEvents !== "none") host.style.pointerEvents = "none";
-  };
-  setTimeout(() => {
-    applyHostPointer();
-    const host = root.parentElement;
-    if (host) new MutationObserver(applyHostPointer).observe(host, { attributes: true, attributeFilter: ["style"] });
-  }, 0);
+  if (root.tagName === "DIV") root.dataset.imDom = "1";
 
-  let pan = null;
-  let suppressClick = false;
-  const isNativeControl = (t) => !!t?.closest?.("button, input, select, textarea, a, [draggable='true'], .imw-cnt b, .imsb-cnt b");
+  let pan = null, suppressClick = false;
+  const isControl = (t) => !!t?.closest?.("button, input, select, textarea, a, [draggable='true'], video[src], .imw-cnt b, .imsb-cnt b");
 
+  root.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
   root.addEventListener("pointerdown", (e) => {
-    const ds = app.canvas?.ds;
-    if (!ds) return;
-    const isMiddle = e.button === 1;
-    const isLeft = e.button === 0;
-    if (!isMiddle && !isLeft) return;
-    const spaceHeld = !!app.canvas?.space_held || !!window._imSpaceHeld;
+    if (!app.canvas?.ds || (e.button !== 0 && e.button !== 1)) return;
     const ce = e.target?.closest?.("[contenteditable='true']");
-    if (isLeft && !spaceHeld) {
-      if (isNativeControl(e.target)) return;
-      if (ce && (document.activeElement === ce || String(ce.textContent || "").trim()) && document.activeElement === ce) return;
+    if (e.button === 0 && !app.canvas?.space_held && !window._imSpaceHeld) {
+      if (isControl(e.target)) return;
+      if (ce && document.activeElement === ce && String(ce.textContent || "").trim()) return;
     }
-    pan = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, isMiddle, ce: isLeft ? ce : null };
+    pan = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, ce: e.button === 0 ? ce : null };
     e.preventDefault();
   });
 
   window.addEventListener("pointermove", (e) => {
     if (!pan || e.pointerId !== pan.id) return;
-    const dx = e.clientX - pan.lastX;
-    const dy = e.clientY - pan.lastY;
-    if (!pan.moved && Math.hypot(e.clientX - pan.startX, e.clientY - pan.startY) <= 4) return;
+    if (!pan.moved && Math.hypot(e.clientX - pan.sx, e.clientY - pan.sy) <= 4) return;
     pan.moved = true;
-    const scale = app.canvas?.ds?.scale || 1;
-    app.canvas.ds.offset[0] += dx / scale;
-    app.canvas.ds.offset[1] += dy / scale;
+    const s = app.canvas?.ds?.scale || 1;
+    app.canvas.ds.offset[0] += (e.clientX - pan.x) / s;
+    app.canvas.ds.offset[1] += (e.clientY - pan.y) / s;
     app.canvas.setDirty(true, true);
-    pan.lastX = e.clientX;
-    pan.lastY = e.clientY;
+    pan.x = e.clientX;
+    pan.y = e.clientY;
   });
 
-  const endPan = (e) => {
+  const stop = (e) => {
     if (!pan || e.pointerId !== pan.id) return;
-    if (pan.moved) {
-      suppressClick = true;
-      setTimeout(() => { suppressClick = false; }, 50);
-    } else if (pan.ce) {
-      pan.ce.focus();
-    }
+    if (pan.moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 50); }
+    else pan.ce?.focus();
     pan = null;
   };
-  window.addEventListener("pointerup", endPan);
-  window.addEventListener("pointercancel", endPan);
-  root.addEventListener("click", (e) => {
-    if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; }
-  }, true);
+  window.addEventListener("pointerup", stop);
+  window.addEventListener("pointercancel", stop);
+  root.addEventListener("click", (e) => { if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; } }, true);
 
   root.addEventListener("wheel", (e) => {
-    let cur = e.target;
-    while (cur && cur !== root) {
+    for (let cur = e.target; cur && cur !== root.parentElement; cur = cur.parentElement) {
       if (cur.scrollHeight > cur.clientHeight + 1) {
-        const atTop = cur.scrollTop <= 0 && e.deltaY < 0;
-        const atBot = cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 1 && e.deltaY > 0;
-        if (!atTop && !atBot) return;
+        if (!(cur.scrollTop <= 0 && e.deltaY < 0) && !(cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 1 && e.deltaY > 0)) return;
       }
-      cur = cur.parentElement;
     }
-    const c = app.canvas;
-    if (!c) return;
     e.preventDefault();
-    if (typeof c.processMouseWheel === "function") {
-      c.processMouseWheel(e);
-    } else if (c.canvas) {
-      c.canvas.dispatchEvent(new WheelEvent("wheel", {
-        deltaX: e.deltaX, deltaY: e.deltaY, deltaZ: e.deltaZ, deltaMode: e.deltaMode,
-        clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey,
-        bubbles: true, cancelable: true,
-      }));
-    }
+    app.canvas?.processMouseWheel?.(e);
   }, { passive: false });
 
   if (!window._imSpaceTracker) {
@@ -487,4 +468,16 @@ export function imBindCanvasPan(root) {
     window.addEventListener("keyup", (e) => { if (e.code === "Space") window._imSpaceHeld = false; });
   }
 }
+
+app.registerExtension({
+  name: "infinite_movie.pan",
+  nodeCreated(node) {
+    if (!/^(InfiniteMovie|InfiniteStory|UpscaleCrop)/i.test(String(node?.comfyClass || node?.type || ""))) return;
+    const origDraw = node.onDrawForeground;
+    node.onDrawForeground = function (...args) {
+      for (const w of this.widgets || []) if (w?.element && !w.element._imPanBound) imBindCanvasPan(w.element);
+      return origDraw?.apply(this, args);
+    };
+  },
+});
 

@@ -201,7 +201,9 @@ export function fcChooseRender(node) {
           });
           t.appendChild(eye);
         }
-        if (!e.placeholder) t.addEventListener("click", (ev) => {
+        if (!e.placeholder) {
+          t.dataset.imClick = "1";
+          t.addEventListener("click", (ev) => {
           ev.stopPropagation();
           if (fcRun.running) return;
           if (!canPick) return toggleRedo();
@@ -214,6 +216,7 @@ export function fcChooseRender(node) {
             fcChoosePick(node, i, k);
           }
         });
+        }
         t.title = e.placeholder ? "" : (canPick
           ? (sel ? `Hover: play · click: reject ${k.toUpperCase()}` : `Hover: play · click: use ${k.toUpperCase()}`)
           : "Hover: play · click: keep / redo") + (v.info ? "\n" + v.info : "");
@@ -224,7 +227,10 @@ export function fcChooseRender(node) {
       const info = document.createElement("div");
       info.className = "fc-info";
       // user 2026-11-15: the box and its buttons also pick this film in the Movie Analysis (buttons keep their own job)
-      if (!e.placeholder) info.addEventListener("click", () => window.dispatchEvent(new CustomEvent("imv-focus", { detail: { number: e.number } })), true);
+      if (!e.placeholder) {
+        info.dataset.imClick = "1";
+        info.addEventListener("click", () => window.dispatchEvent(new CustomEvent("imv-focus", { detail: { number: e.number } })), true);
+      }
       info.style.cssText = `position:absolute;top:${top}px;left:${ix}px;width:${iw}px;height:${rh}px;` +
         "box-sizing:border-box;background:#262626;border:1px solid #4a4a4a;border-radius:5px;padding:6px;" +
         "display:flex;flex-direction:column;gap:6px;font:12px sans-serif;color:#bbb;overflow:hidden;";
