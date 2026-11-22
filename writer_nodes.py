@@ -228,7 +228,7 @@ def run_batch_stage(stage, batch, branch=None, llm=None, ask=None) -> dict:
     """One LLM stage of the story batch (189) as a plain function (the route handler
     wraps it, the tests call it directly with a fake ask). stage = raw | cast | refine
     (story_batch.write_raw / write_cast / write_refine). branch: raw -> a raw story
-    id (empty = both candidates); cast -> a raw story id (required); refine -> a raw
+    id (required); cast -> a raw story id (required); refine -> a raw
     story id (both refinements) or a refinement id (one). The LLM cfg comes from the
     settings chain (free_vram forced off, _llm_cfg). Returns the NEW batch as a dict."""
     b = story_batch.parse_batch(batch)
