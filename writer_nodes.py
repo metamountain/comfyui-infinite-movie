@@ -19,7 +19,7 @@ import os
 
 from comfy_api.latest import io
 
-from . import storyboard_plan, story_batch, story_writer
+from . import clip_prompts, storyboard_plan, story_batch, story_writer
 from .nodes import SYNC
 from .settings_nodes import SETTINGS, chain_settings
 
@@ -29,7 +29,75 @@ from .settings_nodes import SETTINGS, chain_settings
 merge_response = storyboard_plan.merge_response
 merge_scene_response = storyboard_plan.merge_scene_response
 
-STAGES = ("beats", "cast", "fields", "image_prompts", "action_prompts", "transition")
+STAGES = ("shots", "beats", "cast", "fields", "image_prompts", "action_prompts", "transition")
+
+# 215e: the bar labels of the writer LLM stages (Teil C: english, readable). The plan stages
+# (run_stage) and the story batch stages (run_batch_stage) share the same vocabulary.
+_STAGE_LABELS = {
+    "shots": "Shots",
+    "beats": "Scenes",
+    "cast": "Cast",
+    "fields": "Scenes",
+    "image_prompts": "Image prompts",
+    "action_prompts": "Director prompts",
+    "transition": "Director prompts",
+}
+_BATCH_LABELS = {
+    "raw": "Refine story",
+    "cast": "Cast",
+    "refine": "Refine story",
+}
+
+
+def _writer_progress(stage, done, total, label):
+    """Broadcast one finished LLM call of a writer stage to the browser (event
+    infinite_movie.writer_progress, pattern infinite_movie.prompt_progress in
+    director_prompts.py). The stage routes run OUTSIDE the prompt queue, so media.send_ui
+    (the queued client only) would not reach the tab - a plain send_sync broadcast does.
+    The payload carries no node id (the POST body has none): the browser finds the running
+    Writer (web/im_prompt_progress.js). No server (tests) -> no-op."""
+    try:
+        from server import PromptServer
+
+        PromptServer.instance.send_sync(
+            "infinite_movie.writer_progress",
+            {"node": None, "stage": stage, "done": done, "total": total, "label": label})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _stage_llm_calls(stage, d, only, variant_id):
+    """The number of LLM calls the stage makes (the progress bar's total): beats / cast /
+    transition = 1; fields / image_prompts / action_prompts = 1 when targeted (only or
+    variant_id), else one per scene (max 1). An action_prompts similarity retry or a
+    locked-only scene can make the real count deviate - the bar caps at 100 %."""
+    if stage in ("shots", "beats", "cast", "transition"):
+        return 1
+    if stage in ("fields", "image_prompts", "action_prompts"):
+        if only is not None and str(only).strip() != "":
+            return 1
+        if variant_id is not None and str(variant_id).strip() != "":
+            return 1
+        try:
+            return max(1, len(story_writer._scenes(d)))
+        except (ValueError, AttributeError):
+            return 1
+    return 1
+
+
+def _counting_ask(base_ask, stage, total, label):
+    """The counting layer around the stage ask (215e): after every finished LLM call it
+    broadcasts the progress (done/total). A plain wrapper - the signature and the dispatch
+    calls stay unchanged."""
+    state = {"done": 0}
+
+    def ask(cfg, text, images, system, max_tokens):
+        out = base_ask(cfg, text, images, system, max_tokens)
+        state["done"] += 1
+        _writer_progress(stage, state["done"], total, label)
+        return out
+
+    return ask
 
 
 def _parse_plan(plan):
@@ -126,7 +194,7 @@ def _llm_cfg(llm, ask=None) -> dict:
 
 
 def run_stage(stage, plan, only=None, llm=None, ask=None, seed=None, counts=None,
-              variant_id=None) -> dict:
+              variant_id=None, prompt=None) -> dict:
     """One LLM stage of the storyboard plan as a plain function (the route handler wraps
     it, the tests call it directly with a fake ask). stage = beats | cast | fields |
     image_prompts | action_prompts | transition (story_writer.write_beats / write_cast /
@@ -160,13 +228,30 @@ def run_stage(stage, plan, only=None, llm=None, ask=None, seed=None, counts=None
         notes = str(cfg.get("scene_instructions") or "").strip()
     elif stage in ("image_prompts", "action_prompts", "transition"):
         notes = str(cfg.get("prompt_instructions") or "").strip()
+    base_ask = ask or story_writer._default_ask
     if notes:
-        base_ask = ask or story_writer._default_ask
+        notes_inner = base_ask
 
-        def ask(cfg, text, images, system, max_tokens):
+        def notes_ask(cfg, text, images, system, max_tokens):
             guidance = "\n\nAdditional creative guidance. Keep the required output format:\n" + notes
-            return base_ask(cfg, text, images, system + guidance, max_tokens)
+            return notes_inner(cfg, text, images, system + guidance, max_tokens)
 
+        base_ask = notes_ask
+    # 215e: the counting layer broadcasts one infinite_movie.writer_progress per finished
+    # LLM call (total = the stage's call count). The dispatch calls below are unchanged.
+    ask = _counting_ask(base_ask, stage, _stage_llm_calls(stage, d, only, variant_id),
+                        _STAGE_LABELS.get(stage, stage))
+
+    if stage == "shots":
+        # One LLM call: system = the prompt file (prompts/<prompt>.txt, read now), user = the story.
+        system = clip_prompts.read(prompt)
+        if not system:
+            raise ValueError("pick a prompt file in the Writer toolbar first")
+        story = str(d.get("story") or "").strip()
+        if not story:
+            raise ValueError("the story is empty - write the idea in the Writer first")
+        shots, style = clip_prompts.parse(ask(cfg, story, None, system, 1500))
+        return clip_prompts.apply(d, shots, style)
     if stage == "beats":
         return story_writer.write_beats(cfg, d, only=_scene_index(d, only), ask=ask)
     if stage == "cast":
@@ -224,6 +309,22 @@ def run_pick(plan, sid, i) -> dict:
     return story_writer.pick_draft(d, str(sid).strip(), i)
 
 
+def _batch_llm_calls(stage, b, branch):
+    """The number of LLM calls the batch stage makes (the progress bar's total, 215e):
+    raw / cast = 1; refine = 2 when the branch is a raw story id (both refinements),
+    1 when it is a refinement id. A near-copy retry can make the real count higher -
+    the bar caps at 100 %."""
+    if stage in ("raw", "cast"):
+        return 1
+    if stage == "refine":
+        branch = str(branch or "").strip()
+        for raw in b["raw_stories"]:
+            if raw["id"] == branch:
+                return 2
+        return 1
+    return 1
+
+
 def run_batch_stage(stage, batch, branch=None, llm=None, ask=None) -> dict:
     """One LLM stage of the story batch (189) as a plain function (the route handler
     wraps it, the tests call it directly with a fake ask). stage = raw | cast | refine
@@ -234,6 +335,10 @@ def run_batch_stage(stage, batch, branch=None, llm=None, ask=None) -> dict:
     b = story_batch.parse_batch(batch)
     cfg = _llm_cfg(llm, ask)
     stage = str(stage or "").strip()
+    # 215e: the counting layer broadcasts one infinite_movie.writer_progress per finished
+    # LLM call (total = the stage's call count). The dispatch calls below are unchanged.
+    ask = _counting_ask(ask or story_batch._default_ask, stage, _batch_llm_calls(stage, b, branch),
+                        _BATCH_LABELS.get(stage, stage))
     if stage == "raw":
         rid = None if branch is None or str(branch).strip() == "" else str(branch).strip()
         return story_batch.write_raw(cfg, b, rid, ask)
@@ -297,6 +402,9 @@ class InfiniteMovieWriter(io.ComfyNode):
                 io.String.Input("batch", default="", advanced=True, display_name="batch",
                                 tooltip="Hidden: the story batch as JSON (189), maintained by the story UI. "
                                         "Persisted in the workflow; execute ignores it."),
+                io.String.Input("prompt", default="", advanced=True, display_name="prompt",
+                                tooltip="Hidden: the prompt file (prompts/*.txt) picked in the toolbar. "
+                                        "Set = Write scenes runs the stage shots instead of beats/cast/fields."),
             ],
             outputs=[
                 # Most important output on top (task 173), then sync for the Artist.
@@ -308,7 +416,7 @@ class InfiniteMovieWriter(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, settings=None, title="", story="", scenes=4, style="", plan="", batch=""):
+    def execute(cls, settings=None, title="", story="", scenes=4, style="", plan="", batch="", prompt=""):
         # batch (190): the story batch JSON is persisted by the browser UI in this serialized
         # widget; execute deliberately ignores it (the scene-plan behavior is unchanged).
         d = _parse_plan(plan)
@@ -350,10 +458,16 @@ def _register_routes():
             try:
                 plan = await asyncio.to_thread(
                     run_stage, data.get("stage"), data.get("plan"), data.get("only"), data.get("llm"), None,
-                    data.get("seed"), data.get("counts"), variant_id=data.get("variant_id"))
+                    data.get("seed"), data.get("counts"), variant_id=data.get("variant_id"),
+                    prompt=data.get("prompt"))
             except (ValueError, RuntimeError) as e:
                 return web.json_response({"error": str(e)})
             return web.json_response({"plan": json.dumps(plan, ensure_ascii=False)})
+
+        @PromptServer.instance.routes.get("/infinite_movie/writer/prompts")
+        async def _prompts(request):
+            # The prompt files (prompts/*.txt) - read live, a new file shows up without a restart.
+            return web.json_response({"files": clip_prompts.list_files()})
 
         @PromptServer.instance.routes.post("/infinite_movie/writer/pick")
         async def _pick(request):

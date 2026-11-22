@@ -19,8 +19,9 @@ import { api } from "../../scripts/api.js";
 import { fcReviewToast, imBindCanvasPan, imWidget, llmCfgOf, llmNodeOf, promptsNodeOf, settingsNodeOf, writerPromptConfig } from "./im_common.js";
 import { imToggleWidget } from "./im_settings.js";
 import "./im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-cnt, .imsb-pp)
-import { cleanTitle } from "./im_sb_variants.js";
-import { SB_GAP, SB_MARGIN, SB_CELL_W, SB_CELL_H, SB_PROMPT_W, SB_DRAFT_W, SB_TOOLBAR_H, SB_HDR_H, sbGeom, sbSig, up10, up100, sbSize } from "./im_sb_geom.js";
+import { SHOTS, el, readPlan, writePlan, bumpLocal, sceneCountOf, imagePrompt } from "./im_writer_plan.js";
+import { sbGeom, sbSig, sbSize } from "./im_sb_geom.js";
+import { MODULE, GAP, MARGIN, PAD, BAND, ROW_TOP, INSTRUCTIONS_H, boardPad, injectGridCss } from "./im_ui_grid.js";
 import { createStoryBatchPanel } from "./im_writer_batch.js";
 import { fcScheduleLayout, fcWorkflowLayout } from "./infinite_movie_layout.js";
 import {
@@ -28,179 +29,11 @@ import {
   revision, clampSceneCount, clampVariantCount, setSceneCount, setVariantPick,
   mergeResponse, mergeSceneResponse,
 } from "./im_storyboard_state.js";
+injectGridCss();
 
-// 10 px grid: positions and sizes on 10 px. The board geometry (tile iw x ih, row = ih + 10, film format
-// from the Settings node) is the Director/Cut height system (im_sb_geom.js).
-const CAST_H = 30;   // cast bar (name: look per figure + a rewrite button)
-const IMW_VAR_W = SB_CELL_W; // exact 200x150 grid column width matching Artist grid cells
-
-// Draft boxes A-D (text): the letter in its own 18 px head row, the text below, the picked one outlined
-// black. Variant boxes (image prompts / Director actions): number + stale badge + lock + regenerate in
-// the 18 px head row (click head = pick), the editable text below, the picked one outlined black, a
-// locked one darkened.
-const CSS = `
-.imw-d { position:absolute; background:#1b1b1b; border:1px solid #383838; border-radius:0; display:flex;
-  flex-direction:column; cursor:pointer; overflow:hidden; box-sizing:border-box; }
-.imw-d .hd { height:18px; line-height:18px; font:700 11px system-ui; color:#aaa; padding:0 5px; flex:none; }
-.imw-d .tx { flex:1; min-height:0; overflow:auto; font:12px system-ui; color:#ddd; padding:4px;
-  white-space:pre-wrap; word-break:break-word; }
-.imw-d.sel { border:1px solid #888; }
-.imw-v { position:absolute; background:#1b1b1b; border:1px solid #383838; border-radius:0; box-sizing:border-box; display:flex;
-  flex-direction:column; cursor:pointer; overflow:hidden; }
-.imw-v .hd { height:18px; flex:none; display:flex; align-items:center; gap:5px; font:700 11px system-ui;
-  color:#8a8a8a; padding:0 5px; }
-.imw-v .st { font:700 9px system-ui; color:#999; background:#333; border-radius:0; padding:0 4px; }
-.imw-v .lk { margin-left:auto; font:11px system-ui; }
-.imw-v .rg { font:11px system-ui; padding:0 2px; }
-.imw-v .tx { flex:1; min-height:0; overflow:auto; font:12px system-ui; color:#ccc; padding:4px;
-  white-space:pre-wrap; word-break:break-word; outline:none; }
-.imw-v .tx:focus { outline:1px solid #777; outline-offset:-1px; }
-.imw-v.sel { border-color:#666; }
-.imw-v.lk { background:#242424; }
-.imw-v.lk .tx { color:#999; }
-.imw-a .hd { color:#9e9e9e; }
-.imw-cnt { display:flex; align-items:center; gap:6px; }
-.imw-cnt input { width:48px; background:#1b1b1b; color:#ddd; border:1px solid #444; border-radius:0;
-  font:600 12px system-ui; padding:2px 3px; }
-.imw-cnt b { cursor:pointer; padding:0 3px; }
-.imw-cnt b:disabled { opacity:.38; cursor:default; }
-.imsb-pp button { height:18px; padding:0 7px; margin-left:8px; font:600 10px system-ui; }
-.imw-btn-primary { background:#353535 !important; border:1px solid #6a6a6a !important; color:#f0f0f0 !important;
-  font-weight:700 !important; padding:0 12px !important; border-radius:0 !important; }
-.imw-btn-primary:hover:not(:disabled) { background:#444 !important; border-color:#888 !important; }
-.imw-hdr { position:absolute; top:0; left:0; height:${SB_HDR_H}px; display:flex; align-items:center;
-  font:700 11px system-ui; color:#9a9a9a; text-transform:uppercase; letter-spacing:.05em;
-  border-bottom:1px solid #383838; }
-.imw-hdr > div { position:absolute; top:0; height:${SB_HDR_H}px; line-height:${SB_HDR_H}px;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px; box-sizing:border-box; }
-.imw-sc { position:absolute; background:#141414; border:1px solid #383838; border-radius:0; display:flex;
-  flex-direction:column; padding:6px; box-sizing:border-box; gap:6px; overflow:hidden; }
-.imw-sc .hd { height:22px; flex:none; display:flex; align-items:center; gap:6px; font:700 12px system-ui; color:#9e9e9e; }
-.imw-sc .beat { flex:1; min-height:0; overflow:auto; font:12px/1.35 system-ui; color:#808080;
-  white-space:pre-wrap; word-break:break-word; }
-`;
-document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS }));
-
-// The 11 "Einstellung" values of the storyboard skill (storyboard_skill.SHOTS, line 65) - no GET route
-// exists for them and writer_nodes.py may not be modified, hence hardcoded here in dropdown order.
-const SHOTS = ["auto", "wide", "two-shot", "medium", "over the shoulder", "close-up",
-  "extreme close-up", "insert", "low angle", "overhead", "POV"];
-
-const CAMERA_KEYS = ["shot", "angle", "height", "lens", "movement"];
-
-const el = (tag, cls, txt) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (txt != null) e.textContent = txt;
-  return e;
-};
-
-let _measure = null;
-function measureCell(text, width) {
-  if (!_measure) {
-    _measure = document.createElement("div");
-    _measure.style.cssText = "position:fixed;visibility:hidden;top:0;left:0;box-sizing:border-box;" +
-      "font:12px system-ui;padding:4px;border:1px solid #444;white-space:pre-wrap;word-break:break-word;";
-    document.body.appendChild(_measure);
-  }
-  _measure.style.width = `${width}px`;
-  _measure.textContent = String(text || "");
-  return _measure.offsetHeight;
-}
-
-// ---------------------------------------------------------------------------
-// Plan: read/write the JSON widget `plan` (the same contract story_writer.py keeps, plus the 213
-// state fields of storyboard_plan.py).
-// ---------------------------------------------------------------------------
-
-function readPlan(node) {
-  const v = imWidget(node, "plan")?.value;
-  if (!v) return null;
-  try {
-    const d = JSON.parse(v);
-    return d && typeof d === "object" && !Array.isArray(d) && Array.isArray(d.scenes) ? d : null;
-  } catch {
-    return null;   // broken JSON: shown as empty, the next write replaces it
-  }
-}
-
-function writePlan(node, plan) {
-  const w = imWidget(node, "plan");
-  if (!w) return;
-  const text = plan == null ? "" : JSON.stringify(plan);
-  if (w.value === text) return;
-  const old = w.value;
-  w.value = text;
-  w.callback?.(text);
-  node.onWidgetChanged?.("plan", text, old, w);
-  node.graph?.incrementVersion?.();
-}
-
-// A local user change that no P1 helper covers (a variant text edit, a lock toggle): advance the
-// revision so a late LLM answer computed on the old revision is not merged over it (P1 handoff).
-function bumpLocal(plan) {
-  plan.revision = revision(plan) + 1;
-}
-
-function sceneCountOf(node) {
-  const plan = readPlan(node);
-  if (plan) return plan.scenes.filter((s) => s && typeof s === "object").length;
-  return parseInt(imWidget(node, "scenes")?.value, 10) || SCENE_DEFAULT;
-}
-
-// JS mirror of story_writer.image_prompt (line 426): "<camera>: <subject>, <action>, <object>.
-// <Name>: <look>, <state>. … the <name> from image N. Foreground: … Background: … Style: …"
-function imagePrompt(plan, k) {
-  const s = plan.scenes[k];
-  if (!s) return "";
-  const cam = s.camera && typeof s.camera === "object" ? s.camera : {};
-  const camera = CAMERA_KEYS.map((f) => String(cam[f] || "").trim()).filter(Boolean).join(", ");
-  const main = ["subject", "action", "object"].map((f) => String(s[f] || "").trim()).filter(Boolean).join(", ");
-  const head = camera && main ? `${camera}: ${main}` : (camera || main);
-  const byId = {};
-  for (const c of plan.cast || []) if (c && typeof c === "object") byId[String(c.id || "")] = c;
-  const refs = (s.refs || []).map(String);
-  const state = s.state && typeof s.state === "object" ? s.state : {};
-  const castParts = [];
-  for (const cid of s.cast || []) {
-    const c = byId[String(cid)];
-    if (!c) continue;
-    const name = String(c.name || "").trim();
-    const look = String(c.look || "").trim();
-    const st = String(state[name] || "").trim();
-    const pos = refs.includes(String(cid)) ? refs.indexOf(String(cid)) + 1 : 0;
-    let part;
-    if (pos) part = name ? `the ${name} from image ${pos}` : `the figure from image ${pos}`;
-    else if (look) part = name ? `${name}: ${look}` : look;
-    else continue;
-    castParts.push(st ? `${part}, ${st}` : part);
-  }
-  const fg = String(s.foreground || "").trim();
-  const bg = String(s.background || "").trim();
-  const hasContent = !!(head || castParts.length || fg || bg);
-  const sty = hasContent ? (String(s.style || "").trim() || String(plan.style || "").trim()) : "";
-  const tail = (fg ? [`Foreground: ${fg}`] : []).concat(bg ? [`Background: ${bg}`] : [], sty ? [`Style: ${sty}`] : []);
-  return (head ? [head] : []).concat(castParts, tail).map((p) => `${p}.`).join(" ");
-}
-
-// The picked variant (artist_nodes._picked_variant, line 147): variants[pick], out of range -> last.
-function pickedVariant(item) {
-  const variants = Array.isArray(item?.variants) ? item.variants.filter((v) => v && typeof v === "object") : [];
-  if (!variants.length) return null;
-  let pick = parseInt(item.pick, 10);
-  if (!Number.isInteger(pick)) pick = 0;
-  if (pick < 0 || pick >= variants.length) pick = variants.length - 1;
-  return variants[pick];
-}
-
-// The Artist image of the scene: <output>/Infinite Movie/Storyboards/<clean title>/work/<file>
-// (artist_nodes.work_dir + the <id>_<seed>.png naming), type=output.
-function sceneImageUrl(plan, s) {
-  const file = String(pickedVariant(s)?.file || "").trim();
-  if (!file) return "";
-  const sub = `Infinite Movie/Storyboards/${plan.project_key || cleanTitle(plan.title)}/work`;
-  return api.apiURL(`/view?filename=${encodeURIComponent(file)}&subfolder=${encodeURIComponent(sub)}&type=output`);
-}
+// The Writer layout (module 180, gap 20, margin 20, toolbar 40, header 20, rows 180 on a 200 pitch) is
+// the binding grid in im_ui_grid.js. The Writer always has three columns; the only extra block is the
+// optional LLM-rules panel (INSTRUCTIONS_H) below the scene rows.
 
 // ---------------------------------------------------------------------------
 // Writer routes (writer_nodes.py): the plan dict in, the new plan JSON string out.
@@ -236,16 +69,14 @@ function writerLlm(node) {
 }
 
 function promptInstructions(node) {
+  // The LLM-rules panel (Writer-only, below the scene rows): the grid classes carry every size, the
+  // position (top = ROW_TOP + n*200) is set in render().
   const panel = el("div", "imw-instructions");
-  panel.style.cssText = "margin:10px 0 0;padding:8px 10px;height:150px;min-height:150px;max-height:150px;box-sizing:border-box;background:#171717;border:1px solid #383838;border-radius:0;display:flex;flex-direction:column;gap:6px;overflow:hidden;";
-  const head = el("div", null);
-  head.style.cssText = "display:flex;flex:none;height:24px;align-items:center;gap:10px;";
+  const head = el("div", "imw-instr-head");
   const heading = el("span", null, "LLM Rules (Optional Override)");
-  heading.style.cssText = "font:700 12px system-ui;color:#f0f0f0;";
   heading.title = "Optional custom LLM instructions for this Writer. Leave empty to use the built-in defaults.";
-  const restore = el("button", null, "↺ Restore defaults");
+  const restore = el("button", "imw-instr-restore", "↺ Restore defaults");
   restore.type = "button";
-  restore.style.cssText = "margin-left:auto;height:24px;border-radius:0;border:1px solid #4a4a4a;background:#2b2b2b;color:#ddd;cursor:pointer;font:600 11px system-ui;padding:0 10px;";
   restore.title = "Clear custom instructions and restore the built-in defaults";
   restore.onclick = () => {
     node.properties ||= {};
@@ -256,8 +87,7 @@ function promptInstructions(node) {
   };
   head.append(heading, restore);
   panel.appendChild(head);
-  const cols = el("div", null);
-  cols.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;flex:1;min-height:0;";
+  const cols = el("div", "imw-instr-cols");
   const meta = [
     ["scene_instructions", "Scene Breakdown Rules (Col 1)",
      "Custom LLM instructions for splitting the story into scenes & camera fields (Column 1: Scene · Camera). Leave empty for default rules."],
@@ -267,13 +97,9 @@ function promptInstructions(node) {
   for (const [key, title, tip] of meta) {
     const label = el("label", null, title);
     label.title = tip;
-    Object.assign(label.style, { display: "flex", flexDirection: "column", gap: "4px", minHeight: "0", font: "600 11px system-ui", color: "#bbb" });
     const input = el("textarea");
     input.placeholder = "Default rules active (type here only to override)";
     input.title = tip;
-    Object.assign(input.style, { display: "block", width: "100%", flex: "1", minHeight: "0",
-      boxSizing: "border-box", resize: "none", overflow: "auto", background: "#202020",
-      color: "#e3e3e3", border: "1px solid #484848", borderRadius: "0", padding: "5px", font: "11px/1.35 system-ui" });
     input.dataset.instruction = key;
     input.addEventListener("input", () => {
       node.properties ||= {};
@@ -312,7 +138,8 @@ async function runStage(node, name, { only = "", counts = null, variantId = "", 
   const seed = { story: imWidget(node, "story")?.value || "", scenes: imWidget(node, "scenes")?.value || SCENE_DEFAULT,
                  style: imWidget(node, "style")?.value || "", title: imWidget(node, "title")?.value || "" };
   const next = await postRoute("/infinite_movie/writer/stage",
-    { stage: name, plan: plan || "", only, llm: writerLlm(node), seed, counts, variant_id: variantId });
+    { stage: name, plan: plan || "", only, llm: writerLlm(node), seed, counts, variant_id: variantId,
+      prompt: promptFileOf(node) });
   const current = readPlan(node);
   const merged = !current ? next
     : (sceneId ? mergeSceneResponse(current, next, base, sceneId) : mergeResponse(current, next, base));
@@ -362,9 +189,9 @@ function focusedInBoard(node) {
 function paintPbar(node) {
   const st = node._imw;
   const pbar = st.pbar;
+  if (pbar._impp) return;   // a prompt job owns the bar (im_prompt_progress.js)
   pbar.replaceChildren();
   if (st.error) {
-    pbar.style.visibility = "visible";
     const msg = el("span", null, `✗ ${st.error.label}: ${st.error.message}`);
     msg.title = st.error.message;
     const retry = el("button", null, "retry");
@@ -372,10 +199,9 @@ function paintPbar(node) {
     retry.onclick = () => { const fn = st.error.fn; st.error = null; paintPbar(node); fn(); };
     pbar.append(msg, retry);
   } else if (st.busy) {
-    pbar.style.visibility = "visible";
     pbar.appendChild(el("span", null, st.phase || "working…"));
   } else {
-    pbar.style.visibility = "hidden";
+    pbar.appendChild(el("span", null, "idle"));   // the bar stays visible (grid CSS)
   }
 }
 
@@ -404,10 +230,12 @@ async function writeScenes(node) {
     return;
   }
   const counts = stageCounts(node);
+  // A prompt file picked in the toolbar: one LLM call writes the shot list (stage shots) instead of
+  // beats/cast/fields; the image and director prompts follow as before.
+  const head = promptFileOf(node) ? [["shots", undefined]]
+    : [["beats", undefined], ["cast", undefined], ["fields", undefined]];
   const stages = [
-    ["beats", undefined],
-    ["cast", undefined],
-    ["fields", undefined],
+    ...head,
     ["image_prompts", { counts }],
     ["action_prompts", { counts }],
   ];
@@ -520,25 +348,10 @@ async function rewriteCast(node, c) {
   });
 }
 
-function castBar(node, plan, cast) {
-  const bar = el("div", "imsb-tb");
-  bar.style.height = `${CAST_H}px`;
-  for (const c of cast) {
-    const label = el("span", null, `${c.name || c.id}: ${c.look || ""}`.trim());
-    label.style.cssText = "flex:1;min-width:0;max-width:220px;font:600 11px system-ui;color:#ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
-    label.title = `${c.name || c.id}: ${c.look || ""}`;
-    const re = el("button", null, "↻");
-    re.title = `Rewrite ${c.name || c.id} (stage cast, only=${c.id})`;
-    re.onclick = () => rewriteCast(node, c);
-    bar.append(label, re);
-  }
-  return bar;
-}
-
 // One variant box (image prompt or Director action): the head row (number, stale, lock, regenerate;
 // click = pick) + the editable text (blur = the variant text, the effective edit/transition follows
 // the picked index).
-function variantBox(node, plan, s, i, kind, k, v, left, top, rowH, sceneNo) {
+function variantBox(node, plan, s, i, kind, k, v, left, top, sceneNo) {
   const key = kind === "image_prompt" ? "prompt_variants" : "action_variants";
   const pickKey = kind === "image_prompt" ? "prompt_pick" : "action_pick";
   const letter = kind === "image_prompt" ? "p" : "a";
@@ -546,7 +359,7 @@ function variantBox(node, plan, s, i, kind, k, v, left, top, rowH, sceneNo) {
   vb.dataset.sid = s.id;
   vb.dataset.kind = kind;
   vb.dataset.var = String(k);
-  vb.style.cssText = `left:${left}px;top:${top}px;width:${IMW_VAR_W}px;height:${rowH}px`;
+  vb.style.cssText = `left:${left}px;top:${top}px`;   // width/height = one module (grid CSS)
   vb.title = (kind === "image_prompt" ? `Image prompt ${k + 1} - click the head to pick it (prompt_pick ${k})`
     : `Director action ${k + 1} - click the head to pick it (action_pick ${k})`) +
     "; edit the text below, the lock keeps it on the next stage";
@@ -590,14 +403,16 @@ function variantBox(node, plan, s, i, kind, k, v, left, top, rowH, sceneNo) {
 }
 
 function sceneRow(node, plan, s, i) {
-  const st = node._imw, { rowTops, rowHs } = st.size;
-  const top = up10(SB_HDR_H + 10) + rowTops[i];
-  const rowH = rowHs[i];
-  // Column 1: Scene # + Shot + Rewrite + full Beat (replaces the old redundant image placeholder)
+  const st = node._imw;
+  // Scene row k: top 720 + k*200, height 180 (grid table). Each cell is one module (180x180, grid CSS);
+  // the column left = 10 + col*200 (el-relative, margin 20 from the node edge).
+  const top = ROW_TOP + i * (MODULE + GAP);
+  const col = (k) => PAD + k * (MODULE + GAP);
+  // Column 1: Scene # + Shot + Rewrite + full Beat
   const scCell = el("div", "imw-sc");
-  scCell.style.cssText = `left:0px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px`;
+  scCell.style.cssText = `left:${col(0)}px;top:${top}px`;
   const scHd = el("div", "hd");
-  scHd.appendChild(el("span", null, `#${i + 1}`));
+  scHd.appendChild(el("span", "imw-num", `#${i + 1}`));
   const eff = s.shot_auto ? "auto" : (String(s.shot || "").trim() || "auto");
   const opts = SHOTS.includes(eff) ? SHOTS : [...SHOTS, eff];
   const sel = document.createElement("select");
@@ -608,7 +423,7 @@ function sceneRow(node, plan, s, i) {
     sel.appendChild(op);
   }
   sel.value = eff;
-  sel.style.cssText = "background:#222;color:#ddd;border:1px solid #444;border-radius:3px;font:11px system-ui;padding:1px 3px;max-width:115px;";
+  sel.className = "imw-shot";   // the size, font and color are in the grid CSS
   sel.title = "Shot (camera size). Choosing one turns the LLM auto shot off; 'auto' lets the LLM choose.";
   sel.onchange = () => {
     const p = readPlan(node);
@@ -620,8 +435,7 @@ function sceneRow(node, plan, s, i) {
     writePlan(node, p);
     render(node);
   };
-  const re = el("span", "ct", "↻");
-  re.style.cssText = "margin-left:auto;cursor:pointer;padding:0 4px;";
+  const re = el("span", "ct", "↻");   // the size and position are in the grid CSS
   re.title = `Rewrite scene ${i + 1} (stage fields, only=${s.id})`;
   re.onpointerdown = (e) => e.stopPropagation();
   re.onclick = (e) => { e.stopPropagation(); rewriteScene(node, s, i); };
@@ -644,14 +458,12 @@ function sceneRow(node, plan, s, i) {
   // an editable box (scene.edit / scene.transition).
   const pvars = Array.isArray(s.prompt_variants) ? s.prompt_variants.filter((v) => v && typeof v === "object") : [];
   const avars = Array.isArray(s.action_variants) ? s.action_variants.filter((v) => v && typeof v === "object") : [];
-  const off = SB_CELL_W + SB_GAP;
-  const off2 = 2 * (SB_CELL_W + SB_GAP);
   if (pvars.length) {
-    st.board.appendChild(variantBox(node, plan, s, i, "image_prompt", 0, pvars[0], off, top, rowH, i + 1));
+    st.board.appendChild(variantBox(node, plan, s, i, "image_prompt", 0, pvars[0], col(1), top, i + 1));
   } else {
     const box = el("div", "imw-v");
     box.dataset.sid = s.id;
-    box.style.cssText = `left:${off}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px;box-sizing:border-box;`;
+    box.style.cssText = `left:${col(1)}px;top:${top}px`;
     const ed = el("div", "tx");
     ed.contentEditable = "true";
     ed.textContent = String(s.edit || "").trim() ? s.edit : imagePrompt(plan, i);
@@ -667,11 +479,11 @@ function sceneRow(node, plan, s, i) {
     st.board.appendChild(box);
   }
   if (avars.length) {
-    st.board.appendChild(variantBox(node, plan, s, i, "action", 0, avars[0], off2, top, rowH, i + 1));
+    st.board.appendChild(variantBox(node, plan, s, i, "action", 0, avars[0], col(2), top, i + 1));
   } else {
     const box = el("div", "imw-v");
     box.dataset.sid = s.id;
-    box.style.cssText = `left:${off2}px;top:${top}px;width:${SB_CELL_W}px;height:${rowH}px;box-sizing:border-box;`;
+    box.style.cssText = `left:${col(2)}px;top:${top}px`;
     const ed = el("div", "tx");
     ed.contentEditable = "true";
     ed.textContent = String(s.transition || "");
@@ -692,55 +504,47 @@ export function render(node) {
   const st = node._imw;
   if (!st) return;
   st.storyPanel?.render?.();
-  // Cache the story panel's real height while the node is in view (0 when culled off-viewport).
-  const ph = st.storyPanel.root.offsetHeight;
-  if (ph > 0) st.panelH = ph;
   const plan = readPlan(node);
   const scenes = plan ? plan.scenes.filter((s) => s && typeof s === "object") : [];
-  const cast = plan ? (plan.cast || []).filter((c) => c && typeof c === "object") : [];
   const { iw, ih, row } = sbGeom(node);
-  // Always three Option-2 columns (190x150 + 10px gap = 200px canvas pitch -> 590px inner + 20px host margin = 610px)
-  const totalCols = 3;
-  const boardW = totalCols * SB_CELL_W + (totalCols - 1) * SB_GAP;
-  const w = Math.max(610, up10(2 * SB_MARGIN + boardW));
-  const ownRowHs = scenes.map(() => SB_CELL_H);
-  const rowHs = scenes.map(() => SB_CELL_H);
-  const rowTops = [];
-  let contentH = 0;
-  for (const rowH of rowHs) { rowTops.push(contentH); contentH += rowH + SB_GAP; }
-  if (rowHs.length) contentH -= SB_GAP;
-  const h = up10(up10(SB_HDR_H + 10) + contentH);
+  // Always three columns: node width = 20 + 3*200 = 620, content width = 580 (3 modules + 2 gaps).
+  const COLS = 3;
+  const n = scenes.length;
+  const w = MARGIN + COLS * (MODULE + GAP);
+  // DOM widget height = 720 + n*200 (grid table) + the Writer-only LLM-rules panel (INSTRUCTIONS_H).
+  // A pure function of the constants - never content-sized.
+  const domH = ROW_TOP + n * (MODULE + GAP) + INSTRUCTIONS_H;
   const config = writerPromptConfig(node);
   for (const input of st.instructions.querySelectorAll("[data-instruction]")) {
     if (input !== document.activeElement) input.value = config[input.dataset.instruction];
   }
-  const storyPanelH = 310;
-  const instructionsH = 160;
-  const panelH = storyPanelH + 10 + instructionsH;
-  const domH = up10(SB_TOOLBAR_H + h + panelH + 20);
-  st.size = { iw, ih, row, castOff: 0, ownRowHs, rowHs, rowTops, w, h, panelH, domH };
+  st.size = { iw, ih, row, w, n, domH };
   // scene count control: the value is directly editable, the buttons are disabled at the limits
   const cur = scenes.length || (parseInt(imWidget(node, "scenes")?.value, 10) || SCENE_DEFAULT);
   st.cntNum.value = String(cur);
   st.cntLess.disabled = cur <= SCENE_MIN;
   st.cntMore.disabled = cur >= SCENE_MAX;
   // the write button switches to Regenerate once the plan has beats
-  st.bWrite.textContent = scenes.some((s) => String(s.beat || "").trim()) ? "↻ Regenerate scenes" : "✎ Write scenes";
+  st.bWrite.textContent = scenes.some((s) => String(s.beat || "").trim()) ? "↻ Rewrite scenes" : "✎ Write scenes";
   st.board.replaceChildren();
-  st.board.style.height = `${h}px`;
-  // Column headers right above Scene 1
+  // Column header bar: top 680, height 20, the full content width (grid CSS); the column titles sit at
+  // 10 + col*200 (el-relative), matching the scene cells.
   const hdr = el("div", "imw-hdr");
-  hdr.style.width = `${boardW}px`;
   const colTitles = ["Scene · Camera", "Image Prompt", "Director Prompt"];
   colTitles.forEach((title, idx) => {
     const col = el("div", null, title);
-    col.style.left = `${idx * (SB_CELL_W + SB_GAP)}px`;
-    col.style.width = `${SB_CELL_W}px`;
+    col.style.left = `${idx * (MODULE + GAP)}px`;
+    col.style.width = `${MODULE}px`;
     hdr.appendChild(col);
   });
   st.board.appendChild(hdr);
   scenes.forEach((s, i) => sceneRow(node, plan, s, i));
-  // task 196: re-layout the groups (debounced) only when the node size actually changed
+  // LLM-rules panel below the scene rows: top 720 + n*200, width 580, height 150 (grid constants).
+  st.instructions.style.left = `${PAD}px`;
+  st.instructions.style.top = `${ROW_TOP + n * (MODULE + GAP)}px`;
+  st.instructions.style.width = `${BAND}px`;
+  st.instructions.style.height = `${INSTRUCTIONS_H - 10}px`;
+  // re-layout the groups (debounced) only when the node size actually changed
   const ow = node.size[0], oh = node.size[1];
   const resized = sbSize(node, w);
   st.w = node.size[0];
@@ -755,7 +559,7 @@ export function render(node) {
 
 function addWriter(node) {
   if (node._imw) return;
-  const root = el("div", "imsb imsb-zero");
+  const root = el("div", "imsb imsb-zero imw-root");
   imBindCanvasPan(root);
   const storyPanel = createStoryBatchPanel(node, {
     writerLlm,
@@ -828,32 +632,46 @@ function addWriter(node) {
   more.onclick = () => changeCount(sceneCountOf(node) + 1);
   num.onkeydown = (e) => e.stopPropagation();
   num.onchange = () => changeCount(parseInt(num.value, 10));
-  const bWrite = el("button", "imw-btn-primary", "✎ Write scenes");
+  const bWrite = el("button", "imw-btn-primary imw-b-write", "✎ Write scenes");
   bWrite.title = "Writes the scene plan in four LLM stages: beats, fields, image prompts, director prompts (the LLM of the settings chain)";
   bWrite.onclick = () => writeScenes(node);
-  const bImg = el("button", "imw-btn-primary", "✎ Image prompts");
+  const bImg = el("button", "imw-btn-primary imw-b-img", "✎ Images");
   bImg.title = "Writes the start-image prompt of every scene (stage image_prompts; one per scene)";
   bImg.onclick = () => imagePrompts(node);
-  const bDir = el("button", "imw-btn-primary", "✎ Director prompts");
+  const bDir = el("button", "imw-btn-primary imw-b-dir", "✎ Director");
   bDir.title = "Writes the Director/action prompt of every scene incl. the last one (stage action_prompts; one per scene)";
   bDir.onclick = () => directorPrompts(node);
-  const bLayout = el("button", null, "🔗 AUTO LAYOUT");
+  const bLayout = el("button", "imw-b-layout", "🔗 Layout");
   bLayout.title = "Align Settings, Writer, Artist and Image Engine";
   bLayout.onclick = () => fcWorkflowLayout(node);
+  // Prompt file (prompts/*.txt, listed live by the route): set = Write scenes runs the stage shots.
+  const selPrompt = document.createElement("select");
+  selPrompt.className = "imw-prompt";
+  selPrompt.title = "Prompt file (prompts/*.txt) for Write scenes - edit the file in any text editor, "
+    + "the change applies to the next run. (none) = the built-in beats/cast/fields stages.";
+  selPrompt.onmousedown = (e) => { e.stopPropagation(); fillPromptSelect(node, selPrompt); };
+  selPrompt.onkeydown = (e) => e.stopPropagation();
+  selPrompt.onchange = () => setWriterWidget(node, "prompt", selPrompt.value);
+  fillPromptSelect(node, selPrompt);
   const pbar = el("div", "imsb-pp");
+  pbar.appendChild(el("span", null, "idle"));   // the bar is always visible (grid CSS); idle = the text "idle"
   tb.append(cnt, bWrite, bImg, bDir, bLayout, pbar);
   const board = el("div", "imsb-bd");
   const instructions = promptInstructions(node);
-  root.append(tb, storyPanel.root, board, instructions);
-  const st = node._imw = { root, board, pbar, cntNum: num, cntLess: less, cntMore: more, bWrite, storyPanel, instructions,
-                           size: null, sig: "", w: 0, busy: false, phase: "", error: null, panelH: 0 };
+  // the prompt-file select sits in the LLM-rules head, between the heading and Restore
+  instructions.querySelector(".imw-instr-head").insertBefore(selPrompt, instructions.querySelector(".imw-instr-restore"));
+  // The story panel is the Writer's top band (top 80, height 580): the raw story box and the refined
+  // story box (grid CSS). The scene rows start below it (top 720); the LLM-rules panel is below the rows.
+  root.append(tb, board, storyPanel.root, instructions);
+  const st = node._imw = { root, board, pbar, selPrompt, cntNum: num, cntLess: less, cntMore: more, bWrite, storyPanel, instructions,
+                           size: null, sig: "", w: 0, busy: false, phase: "", error: null };
   node._imwRender = () => render(node);
-  // The story panel's height is content-driven and independent of the scene count, so it is a constant
-  // for the Writer. Measuring it live (getBoundingClientRect) returns 0 while the node is culled off the
-  // viewport, which would make the node height jump between 560 and the real value. Cache the real height
-  // (updated in render() when the panel is in view) and fall back to the panel's max-height (560).
-  const height = () => st.size?.domH || up10((st.panelH || 560) + SB_TOOLBAR_H + (st.size?.h || 4 * sbGeom(node).row) + 24);
-  const dw = node.addDOMWidget("im_writer", "div", root, { serialize: false, getMinHeight: height, getMaxHeight: height });
+  // The DOM-widget height is a pure function of the scene count (grid table + the LLM-rules panel); the
+  // fallback (before the first render) assumes the default scene count. +20: the frontend's DOM-widget
+  // host renders 20px shorter than the requested height (measured on the Vite frontend), so the board
+  // must request domH + 20 for the host to reach domH.
+  const height = () => (st.size?.domH || (ROW_TOP + SCENE_DEFAULT * (MODULE + GAP) + INSTRUCTIONS_H)) + 20 + boardPad(root, st.dw);   // + the BOARD_Y pad (im_ui_grid.js)
+  const dw = st.dw = node.addDOMWidget("im_writer", "div", root, { serialize: false, getMinHeight: height, getMaxHeight: height });
   dw.serialize = false;   // the option alone does not keep it out of widgets_values (would drop all values on load)
   Object.defineProperty(dw, "width", { get: () => node.size[0], set() {}, configurable: true });
   // The frontend clips DOM widgets where the SELECTED element is (Comfy.DOMClippingEnabled) - off for the Writer
@@ -885,7 +703,7 @@ app.registerExtension({
     addWriter(node);
     // plan and scenes are edited on the board (the toolbar keeps the scene count) - hide both widgets
     setTimeout(() => {
-      for (const k of ["plan", "batch", "story", "scenes", "style", "title"]) {
+      for (const k of ["plan", "batch", "story", "scenes", "style", "title", "prompt"]) {
         imToggleWidget(imWidget(node, k), false);
       }
     }, 0);
@@ -898,7 +716,8 @@ app.registerExtension({
       this._imbPremise = null;
       setTimeout(() => {
         render(this);
-        for (const k of ["plan", "batch", "story", "scenes", "style", "title"]) {
+        if (this._imw?.selPrompt) fillPromptSelect(this, this._imw.selPrompt);
+        for (const k of ["plan", "batch", "story", "scenes", "style", "title", "prompt"]) {
           imToggleWidget(imWidget(this, k), false);
         }
       }, 0);
@@ -915,4 +734,34 @@ function setWriterWidget(node, name, value) {
   widget.callback?.(value);
   node.onWidgetChanged?.(name, value, old, widget);
   node.graph?.incrementVersion?.();
+}
+
+// The picked prompt file ("" = none) - the hidden widget `prompt` (persisted in the workflow).
+function promptFileOf(node) {
+  const v = String(imWidget(node, "prompt")?.value || "").trim();
+  return v === "(none)" ? "" : v;
+}
+
+// Fill the toolbar select with prompts/*.txt (GET /infinite_movie/writer/prompts, read live:
+// a new file shows up on the next click). A picked file that is gone stays listed, marked missing.
+async function fillPromptSelect(node, sel) {
+  let files = [];
+  try {
+    const r = await api.fetchApi("/infinite_movie/writer/prompts");
+    files = (await r.json()).files || [];
+  } catch { /* route unreachable: keep the current list */ return; }
+  const cur = promptFileOf(node);
+  const names = ["", ...files];
+  if (cur && !files.includes(cur)) names.push(cur);
+  const want = names.map((n) => (n === "" ? "(none)" : n === cur && !files.includes(n) ? `${n} (missing)` : n)).join("|");
+  if (sel.dataset.list !== want) {
+    sel.replaceChildren(...names.map((n) => {
+      const o = document.createElement("option");
+      o.value = n;
+      o.textContent = n === "" ? "(none)" : n === cur && !files.includes(n) ? `${n} (missing)` : n;
+      return o;
+    }));
+    sel.dataset.list = want;
+  }
+  sel.value = cur;
 }

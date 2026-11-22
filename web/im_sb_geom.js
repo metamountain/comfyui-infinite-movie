@@ -1,8 +1,14 @@
-// Storyboard (Writer/Artist) geometry = the Director/Cut height system (user 2026-11-16).
+// Storyboard (Writer/Artist) geometry = the binding layout grid (docs/ui-raster.md, user 2026-11-20):
+// one module 180x180, gap 20, margin 20, toolbar 40, header 20. Every cell is one module; rows are
+// ALWAYS 180 high (never content-sized). Node width = 20 + columns*200.
 import { boardGeometry } from "./im_storyboard_model.js";
 import { boardFormat } from "./im_storyboard_io.js";
 import { settingsNodeOf, getLink } from "./im_common.js";
-export const SB_GAP = 10, SB_MARGIN = 10, SB_CELL_W = 190, SB_CELL_H = 150, SB_PROMPT_W = 190, SB_DRAFT_W = 190, SB_TOOLBAR_H = 44, SB_HDR_H = 22;
+import { MODULE, GAP, MARGIN, PAD, BAR, TOOLBAR, BAND, ROW_TOP } from "./im_ui_grid.js";
+// The Writer/Artist layout constants live in im_ui_grid.js (the single source). These names are kept
+// for the existing call sites; they carry no numbers of their own.
+export const SB_GAP = GAP, SB_MARGIN = MARGIN, SB_CELL_W = MODULE, SB_CELL_H = MODULE, SB_PROMPT_W = MODULE, SB_DRAFT_W = MODULE, SB_TOOLBAR_H = TOOLBAR, SB_HDR_H = BAR;
+export { PAD, BAND, ROW_TOP };
 // The node whose Settings decide the format: own settings input, else the Writer behind `sync` (Artist).
 export function sbFormatNode(node) {
   if (settingsNodeOf(node)) return node;
@@ -17,110 +23,24 @@ export function sbGeom(node) {
 }
 export const sbSig = (node) => { const g = sbGeom(node); return `${g.fmt.w}x${g.fmt.h}`; };
 export const up10 = (v) => Math.ceil(v / 10) * 10;
+export const up20 = (v) => Math.ceil(v / 20) * 20; // the layout's R=20 snap: sizes on this grid are layout no-ops
 export const up100 = (v) => Math.ceil(v / 100) * 100;
 
-// Measure each board against its own DOM minimum; synchronized node sizes are outputs only.
+// Fixed grid (docs/ui-raster.md): the node size is a pure function of the layout (the DOM widget's
+// last_y) and the fixed content height (st.size.domH, computed in the render functions from the
+// constants + row/asset counts). No DOM measurement and no peer sync - the Writer and Artist share
+// the same toolbar + header offset, so their scene rows are level by construction (rule 5), and the
+// size is stable (no feedback loop, RAG: 610<->620 oscillation).
 export function sbSize(node, width) {
   const state = node._imw || node._ima;
+  state.width = up20(width);
   const ownLy = node?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y || 0;
-  state.naturalHeight = up10(Math.max(node.computeSize()[1], ownLy + state.size.domH + 30));
-  state.width = width;
-  const source = (n) => {
-    const input = n.inputs?.find(i => i.name === "sync" && i.link != null)
-      || n.inputs?.find(i => i.name === "plan" && i.link != null);
-    return input ? n.graph?.getNodeById(getLink(n.graph, input.link)?.origin_id) : null;
-  };
-  const writer = node._imw ? node : source(node);
-  const peers = [writer, ...(node.graph?._nodes || []).filter(n => n._ima && source(n) === writer)]
-    .filter(n => n && (n._imw || n._ima)?.naturalHeight);
-  if (!peers.includes(node)) peers.push(node);
-  const height = up10(Math.max(...peers.map(n => (n._imw || n._ima).naturalHeight)));
-  // Sync per-scene row heights across Writer and Artist so Scene 1..4 sit on the exact same horizontal line.
-  const rawRows = peers.map(n => (n._imw || n._ima)?.size?.ownRowHs || (n._imw || n._ima)?.size?.rowHs || []);
-  const maxScenes = Math.max(0, ...rawRows.map(r => r.length));
-  const sharedRowHs = Array.from({ length: maxScenes }, () => SB_CELL_H);
-  for (const peer of peers) {
-    const st = peer._imw || peer._ima;
-    if (st?.size && sharedRowHs.length && st.size.rowHs?.some((h, i) => h !== sharedRowHs[i])) {
-      st.size.sharedRowHs = sharedRowHs;
-      if (!st._syncingRows) {
-        st._syncingRows = true;
-        try {
-          if (peer._imwRender) peer._imwRender();
-          if (peer._imaRender) peer._imaRender();
-        } finally {
-          st._syncingRows = false;
-        }
-      }
-    }
-  }
-  // Compensate for different socket/widget/header offsets above .imsb-bd (e.g. Writer's STORY + Prompt Instructions
-  // above the scene board vs Artist's image_variants + 4 inputs) so Scene #1..#N sit on the exact same line.
-  const peersOf = (n) => {
-    const w = n._imw ? n : source(n);
-    const list = [w, ...(n.graph?._nodes || []).filter(p => p._ima && source(p) === w)]
-      .filter(p => p && (p._imw || p._ima)?.naturalHeight);
-    if (!list.includes(n)) list.push(n);
-    return list;
-  };
-  const slotCount = (n) => Math.max(n?.inputs?.length || 0, n?.outputs?.length || 0);
-  const domTop = (n) => {
-    const ly = n?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y;
-    const base = typeof ly === "number" && ly > 0 ? ly : slotCount(n) * 20;
-    const st = n?._imw || n?._ima;
-    const curPad = parseFloat(st?.board?.style?.marginTop || "0") || 0;
-    const boardOff = st?.board ? Math.max(0, st.board.offsetTop - curPad) : 0;
-    return base + boardOff;
-  };
-  const syncDomPadding = (list) => {
-    const maxDomTop = Math.max(0, ...list.map(domTop));
-    let padChanged = false;
-    for (const peer of list) {
-      const st = peer._imw || peer._ima;
-      const pad = maxDomTop > 0 ? Math.max(0, Math.round(maxDomTop - domTop(peer))) : 0;
-      if (st?.root?.style?.paddingTop) st.root.style.paddingTop = "0px";
-      if (st?.board && st.board.style.marginTop !== `${pad}px`) {
-        st.board.style.marginTop = `${pad}px`;
-      }
-      if (st._sbPad !== pad) padChanged = true;
-      st._sbPad = pad;
-      peer._sbLastDomTop = domTop(peer);
-    }
-    if (padChanged) {
-      const fh = up10(Math.max(...list.map(p => {
-        const st = p._imw || p._ima;
-        const ly = p?.widgets?.find((w) => w.name === "im_writer" || w.name === "im_artist")?.last_y || 0;
-        if (st?.size?.domH) st.naturalHeight = up10(Math.max(p.computeSize()[1], ly + st.size.domH + 30));
-        return (st?.naturalHeight || 0) + (st?._sbPad || 0);
-      })));
-      let resized = false;
-      for (const peer of list) {
-        const st = peer._imw || peer._ima, w = st.width || peer.size[0];
-        if (peer.size[0] !== w || peer.size[1] !== fh) { peer.setSize([w, fh]); resized = true; }
-      }
-      if (resized) globalThis.window?.__imScheduleLayout?.();
-    }
-  };
-  syncDomPadding(peers);
-  const fullHeight = up10(Math.max(height, ...peers.map(p => {
-    const st = p._imw || p._ima;
-    return (st?.naturalHeight || 0) + (st?._sbPad || 0);
-  })));
-  for (const peer of peers) {
-    if (!peer._sbDomHooked) {
-      peer._sbDomHooked = true;
-      const prevDraw = peer.onDrawForeground;
-      peer.onDrawForeground = function () {
-        if (prevDraw) prevDraw.apply(this, arguments);
-        if (domTop(this) !== this._sbLastDomTop) syncDomPadding(peersOf(this));
-      };
-    }
-  }
-  let changed = false;
-  for (const peer of peers) {
-    const st = peer._imw || peer._ima, w = st.width || peer.size[0];
-    changed ||= peer.size[0] !== w || peer.size[1] !== fullHeight;
-    peer.setSize([w, fullHeight]);
-  }
+  const w = state.width || node.size[0];
+  // +90 = the node's bottom chrome (the DOM-widget host starts ~22px below last_y in the current
+  // frontend and ends ~68px above the node bottom, so the node must be last_y + domH + 90 for the
+  // host to reach domH; measured 2026-11-21 on the Vite frontend, Writer and Artist both sum to 90).
+  const h = up10(ownLy + (state.size?.domH || 0) + 90);
+  const changed = node.size[0] !== w || node.size[1] !== h;
+  if (changed) node.setSize([w, h]);
   return changed;
 }

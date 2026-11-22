@@ -16,25 +16,18 @@ import {
 } from "./im_storyboard_io.js";
 import { PP_CSS } from "./im_prompt_progress.js";
 import { alignTwins } from "./im_twin.js";
+import { injectGridCss } from "./im_ui_grid.js";
 
 // Tile = preview box of a standard Load Image node (TILE_W x TILE_H in im_storyboard_model.js, shared with Cut)
 const GAP = 10, PROMPT_W = 250, PROMPT_V_W = 200, TOOLBAR_H = 70, MARGIN = 10;   // PROMPT_V_W: each extra variant field
 
 const CSS = `
 .imsb { position:relative; font:12px system-ui,sans-serif; color:#ddd; box-sizing:border-box; padding:0 ${MARGIN}px; }
-.imsb.imsb-zero { padding:0; }
 .imsb * { box-sizing:border-box; }
 .imsb-tb { display:flex; flex-wrap:wrap; gap:6px; min-height:36px; margin-bottom:6px; align-content:flex-start; }
 .imsb-tb button, .imsb-cnt { height:30px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd; cursor:pointer; font:600 12px system-ui; padding:0 12px; }
 .imsb-tb button:hover:not(:disabled) { background:#383838; }
 .imsb-tb button:disabled { opacity:.38; cursor:default; }
-.imsb-tb button.imsb-btn-primary, .imw-btn-primary, .imb-btn-primary {
-  height:30px; border-radius:4px; background:#353535 !important; border:1px solid #6a6a6a !important;
-  color:#f0f0f0 !important; font:700 12px system-ui !important; padding:0 12px !important; cursor:pointer;
-}
-.imsb-tb button.imsb-btn-primary:hover:not(:disabled), .imw-btn-primary:hover:not(:disabled), .imb-btn-primary:hover:not(:disabled) {
-  background:#444 !important; border-color:#888 !important;
-}
 .imsb-cnt { display:flex; align-items:center; gap:10px; cursor:default; }
 .imsb-cnt b { cursor:pointer; padding:0 3px; }
 .imsb-bd { position:relative; }
@@ -101,6 +94,7 @@ const CSS = `
 .imsb-gap::before { left:-5px; } .imsb-gap::after { right:-5px; }
 `;
 document.head.appendChild(Object.assign(document.createElement("style"), { textContent: CSS + PP_CSS }));
+injectGridCss();   // the Writer/Artist layout grid (im_ui_grid.js) comes after this block
 
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 

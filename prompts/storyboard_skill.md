@@ -87,7 +87,7 @@ Source: RAG guide 08 (`guides/08-flux2-klein-t2i-edit.md`) + `flux2-klein-troubl
   (guide 08:131-133).
 - Rerender trick (forces a full redraw instead of a near-copy): FilmGrain 0.2–0.4 before VAEEncode +
   "remove grain. sharpen details. rerender image 1 high resolution." (guide 08:63-65).
-- Parameters: distilled 4–6 steps, euler, beta, cfg 1, denoise 1; W/H divisible by 16, (W·H)/256 ≤ 4096
+- Parameters: distilled 4 steps, euler + Flux2Scheduler + SamplerCustomAdvanced, cfg 1, denoise 1; W/H divisible by 16, (W·H)/256 ≤ 4096
   (≈ 1 MP) (guide 08:100-109).
 - What Klein is bad at: text rendering can be inaccurate or distorted; it is not factually correct
   (hallucinations possible); prompt adherence is style-dependent; no inpainting/outpainting variant
