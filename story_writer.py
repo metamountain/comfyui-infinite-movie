@@ -25,6 +25,13 @@ never replaced or deleted, their fields never overwritten; fresh auto entries ar
 and get no scene refs); write_image_prompts / write_action_prompts (story_prompt_variants)
 take an optional variant_id (by keyword) for a targeted single-slot regeneration, and the
 picked start-image prompt is written into edit on EVERY scene (also the ones with refs).
+215c: the beats/cast/fields system prompts come from prompt_templates (stage
+3_storyboard_scenes for write_beats/write_fields, stage 2_cast for write_cast) - the old
+BEATS_SYSTEM/CAST_SYSTEM/FIELDS_SYSTEM constants are gone; write_beats fills the full scene
+entry (beat, shot, camera angle, subject, object, action, foreground, background, light), so
+"Write scenes" runs 4 steps (beats, cast, image_prompts, action_prompts) and write_fields is
+the "Rewrite scene" of one scene; only write_transition still appends the storyboard_skill
+camera section (TRANSITION_SYSTEM stays until 215d).
 """
 
 from __future__ import annotations
@@ -41,32 +48,8 @@ SCENE_KEYS = ("id", "beat", "shot", "shot_auto", "mood", "intention", "cast", "s
               "transition", "image", "image_src", "variants", "seed", "drafts", "pick")
 CAST_KEYS = ("id", "name", "kind", "look", "refs", "variants")
 DRAFT_KEYS = ("beat", "shot", "shot_auto", "mood", "intention", "subject", "object", "action",
-              "foreground", "background", "style", "camera", "state", "edit", "transition")
+              "foreground", "background", "light", "style", "camera", "state", "edit", "transition")
 
-
-BEATS_SYSTEM = (
-    "You write the storyboard beats of a short film made of video shots. The scenes are CONSECUTIVE "
-    "KEYFRAMES of ONE continuous action with a tension arc (calm build-up, the turn, the resolution) "
-    "- not independent motifs. For each scene write: beat = ONE punchy sentence in present tense saying "
-    "what HAPPENS in that scene - max 15 words, no filler; shot = the camera size (wide, medium, "
-    "close-up, extreme close-up). "
-    "Answer ONLY with this JSON:\n{schema}")
-
-CAST_SYSTEM = (
-    "You build the cast of a short film from its storyboard. The cast lists every character, object "
-    "or place that appears in AT LEAST 2 scenes (details of a single scene are not cast). For each "
-    "entry: name = a short label; look = ONE fixed visual description that stays identical in every "
-    "scene - max 12 words, concise visual tags only (age, build, face, hair, clothing and colors - or "
-    "material and light for objects and places). For each scene list the cast ids that appear in it. "
-    "Answer ONLY with this JSON:\n{schema}")
-
-FIELDS_SYSTEM = (
-    "You write the image fields of ONE scene of a short film. The scene is one keyframe of the "
-    "storyboard; the other scenes are context, do not write them. Write: subject = the main figure "
-    "or object; object = what it acts on or with; action = what is happening in this frame; "
-    "foreground = what is close to the camera; background = what is behind; style = the visual style "
-    "(empty = keep the film style); camera = shot, angle, height, lens, movement. Positive words "
-    "only, never mention images or frames. Answer ONLY with this JSON:\n{schema}")
 
 TRANSITION_SYSTEM = (
     "You write the prompt for one short video shot: image 1 is its first frame, image 2 its last "
@@ -182,11 +165,44 @@ def _empty_scene(sid: str) -> dict:
     from . import story_prompt_variants  # lazy: the variant contract fields (192/193)
     scene = {"id": sid, "beat": "", "shot": "", "shot_auto": True, "mood": "", "intention": "",
              "cast": [], "subject": "", "object": "", "action": "", "foreground": "", "background": "",
-             "style": "", "camera": {k: "" for k in CAMERA_KEYS}, "state": {}, "refs": [], "edit": "",
-             "transition": "", "image": "", "image_src": "", "variants": [], "seed": 0,
+             "light": "", "style": "", "camera": {k: "" for k in CAMERA_KEYS}, "state": {}, "refs": [],
+             "edit": "", "transition": "", "image": "", "image_src": "", "variants": [], "seed": 0,
              "drafts": [], "pick": 0}
     scene.update(story_prompt_variants.variant_scene_fields())
     return scene
+
+
+def _cast_lines(plan: dict) -> str:
+    """The cast as 'name: look' lines (the figures the scene entry describes; a figure with a
+    reference image but no look is marked '(reference image)')."""
+    cast = [c for c in (plan.get("cast") or [])
+            if isinstance(c, dict)
+            and (str(c.get("look") or "").strip() or str(c.get("name") or "").strip())]
+    return "\n".join(f"{c.get('name') or '?'}: {str(c.get('look') or '').strip() or '(reference image)'}"
+                     for c in cast)
+
+
+def _apply_scene_entry(scene: dict, row: dict) -> None:
+    """Map one 3_storyboard_scenes answer row onto a plan scene (215c, the decided field
+    mapping): beat -> beat, shot_size -> shot and camera.shot, camera_angle -> camera.angle,
+    main_subject -> subject, acts_on -> object, subject_action -> action, foreground ->
+    foreground, background -> background, light -> light. A manually set shot (shot_auto
+    False) is kept (shot and camera.shot stay as they are). The answer's
+    continues_previous_scene is not mapped to a plan field (not in the decided mapping)."""
+    scene["beat"] = str(row.get("beat") or "").strip()
+    if not isinstance(scene.get("camera"), dict):
+        scene["camera"] = {k: "" for k in CAMERA_KEYS}
+    if scene.get("shot_auto", True):
+        shot = str(row.get("shot_size") or "").strip()
+        scene["shot"] = shot
+        scene["camera"]["shot"] = shot
+    scene["camera"]["angle"] = str(row.get("camera_angle") or "").strip()
+    scene["subject"] = str(row.get("main_subject") or "").strip()
+    scene["object"] = str(row.get("acts_on") or "").strip()
+    scene["action"] = str(row.get("subject_action") or "").strip()
+    scene["foreground"] = str(row.get("foreground") or "").strip()
+    scene["background"] = str(row.get("background") or "").strip()
+    scene["light"] = str(row.get("light") or "").strip()
 
 
 def _scenes(plan: dict) -> list:
@@ -229,35 +245,29 @@ def remove_scene(plan: dict, scene_id) -> dict:
 
 
 def write_beats(cfg: dict, plan: dict, only=None, ask=None) -> dict:
-    """LLM 1: beat (one sentence) + mood + intention per scene, and the shot only when the
-    scene's shot_auto is True - a manually set shot is kept. The scenes are consecutive
-    keyframes of ONE action with a tension arc. only=k -> scene k is rewritten (its previous
-    text fields are saved as a draft first), the other beats go in as context. NEW plan."""
+    """LLM 1 (215c: stage 3_storyboard_scenes): the storyboard entry of every scene - beat,
+    shot, camera angle, subject, object, action, foreground, background, light (the decided
+    field mapping). The scenes are consecutive keyframes of ONE action with a tension arc.
+    only=k -> scene k is rewritten (its previous text fields are saved as a draft first),
+    the other beats go in as context. A manually set shot (shot_auto False) is kept. NEW plan."""
     ask = ask or _default_ask
+    from . import prompt_templates
     scenes = _scenes(plan)
     n = len(scenes)
     if only is None:
-        schema = ("{" + ", ".join(
-            f'"scene_{k + 1}": {{"beat": "<one sentence>", "mood": "<one word or short phrase>", '
-            f'"intention": "<what this scene does for the tension arc>", "shot": "<shot size>"}}'
-            for k in range(n)) + "}")
-        raw = ask(cfg, f"Story: {plan.get('story') or ''}\nWrite the beat, the mood, the intention "
-                       f"and the shot for all {n} scenes.\nJSON:",
-                  None, _system(BEATS_SYSTEM.replace("{schema}", schema), "dramaturgy"),
-                  300 * n + 100)
-        d = _parse_json(raw)
+        cast_lines = _cast_lines(plan)
+        raw = ask(cfg, f"Story: {plan.get('story') or ''}\n"
+                       + (f"Cast:\n{cast_lines}\n" if cast_lines else "")
+                       + f"Write the storyboard entry for all {n} scenes (scene numbers 1-{n}).\nJSON:",
+                  None, prompt_templates.system("3_storyboard_scenes"), 400 * n + 100)
+        d = prompt_templates.parse("3_storyboard_scenes", raw)
         out = _copy_plan(plan)
+        rows = d.get("scenes") or []
         for k in range(n):
-            row = d.get(f"scene_{k + 1}")
-            beat = str(row.get("beat") or "").strip() if isinstance(row, dict) else ""
-            if not beat:
+            row = rows[k] if k < len(rows) and isinstance(rows[k], dict) else {}
+            if not str(row.get("beat") or "").strip():
                 raise ValueError(f"scene {k + 1} has no beat: {str(raw)[:400]}")
-            s = out["scenes"][k]
-            s["beat"] = beat
-            s["mood"] = str(row.get("mood") or "").strip()
-            s["intention"] = str(row.get("intention") or "").strip()
-            if s.get("shot_auto", True):
-                s["shot"] = str(row.get("shot") or "").strip()
+            _apply_scene_entry(out["scenes"][k], row)
         from . import storyboard_plan
         storyboard_plan.bump_revision(out)
         return out
@@ -265,28 +275,25 @@ def write_beats(cfg: dict, plan: dict, only=None, ask=None) -> dict:
     if not (0 <= k < n):
         raise ValueError(f"scene {k} does not exist (the plan has {n} scenes)")
     out = snapshot(plan, str(scenes[k].get("id") or f"s{k + 1}"))
-    system = _system(BEATS_SYSTEM.replace("{schema}",
-        '{"beat": "<one sentence>", "mood": "<one word or short phrase>", '
-        '"intention": "<what this scene does for the tension arc>", "shot": "<shot size>"}'), "dramaturgy")
+    cast_lines = _cast_lines(plan)
     raw = ask(cfg, f"Story: {plan.get('story') or ''}\nThe other scenes (context, unchanged):\n"
-                   f"{_beats_lines(plan, skip=k)}\nRewrite scene {k + 1} only.\nJSON:",
-              None, system, 400)
-    d = _parse_json(raw)
-    beat = str(d.get("beat") or "").strip()
-    if not beat:
+                   f"{_beats_lines(plan, skip=k)}\n"
+                   + (f"Cast:\n{cast_lines}\n" if cast_lines else "")
+                   + f"Rewrite scene {k + 1} only.\nJSON:",
+               None, prompt_templates.system("3_storyboard_scenes"), 500)
+    d = prompt_templates.parse("3_storyboard_scenes", raw)
+    rows = d.get("scenes") or []
+    row = rows[0] if rows and isinstance(rows[0], dict) else {}
+    if not str(row.get("beat") or "").strip():
         raise ValueError(f"no beat in the LLM answer: {str(raw)[:400]}")
-    s = out["scenes"][k]
-    s["beat"] = beat
-    s["mood"] = str(d.get("mood") or "").strip()
-    s["intention"] = str(d.get("intention") or "").strip()
-    if s.get("shot_auto", True):
-        s["shot"] = str(d.get("shot") or "").strip()
+    _apply_scene_entry(out["scenes"][k], row)
     return out
 
 
 def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
-    """LLM 2: cast = every character/object/place in >= 2 scenes (ids c1, c2, ...), look = fixed
-    visual description; per scene the cast ids (unknown ids dropped). 213: the answer is MERGED
+    """LLM 2 (215c: stage 2_cast): cast = every character/object/place in >= 2 scenes
+    (cast_id -> id, name, look; the stage has no kind, so fresh entries get kind ""), per scene
+    the cast ids from cast_per_scene (unknown ids dropped). 213: the answer is MERGED
     into the existing cast - the manual entries (origin manual) and the accepted entries are
     never replaced or deleted and their fields are never overwritten; an entry the answer names
     (case-insensitive) is updated in place (its id, origin, accepted, image records, refs and
@@ -299,6 +306,7 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
     the scene cast lists. only='c2' -> only that entry is rewritten (id and scene
     assignments stay). Bumps the revision. Returns a NEW plan."""
     ask = ask or _default_ask
+    from . import prompt_templates
     scenes = _scenes(plan)
     n = len(scenes)
     out = _copy_plan(plan)
@@ -309,40 +317,38 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
                       if isinstance(c, dict) and str(c.get("id") or "") == cid), None)
         if entry is None:
             raise ValueError(f"cast id {cid} is not in the plan")
-        system = _system(CAST_SYSTEM.replace(
-            "{schema}", '{"name": "<short label>", "kind": "<character, object or place>", '
-                        '"look": "<fixed visual description>"}'), "flux")
         raw = ask(cfg, f"Story: {plan.get('story') or ''}\nScenes:\n{_beats_lines(plan)}\n"
                        f"Rewrite the cast entry {cid} (name: {entry.get('name') or ''}) only.\nJSON:",
-                  None, system, 300)
-        d = _parse_json(raw)
-        look = str(d.get("look") or "").strip()
+                  None, prompt_templates.system("2_cast"), 300)
+        d = prompt_templates.parse("2_cast", raw)
+        row = next((r for r in (d.get("cast") or []) if isinstance(r, dict)
+                    and (str(r.get("cast_id") or "") == cid
+                         or str(r.get("name") or "").strip().lower()
+                         == str(entry.get("name") or "").strip().lower())), None)
+        if row is None:
+            raise ValueError(f"cast entry {cid} is not in the LLM answer: {str(raw)[:400]}")
+        look = str(row.get("look") or "").strip()
         if not look:
             raise ValueError(f"no look in the LLM answer: {str(raw)[:400]}")
         for c in out["cast"]:
             if isinstance(c, dict) and str(c.get("id") or "") == cid:
                 c["look"] = look
-                if str(d.get("name") or "").strip():
-                    c["name"] = str(d["name"]).strip()
-                if str(d.get("kind") or "").strip():
-                    c["kind"] = str(d["kind"]).strip()
+                if str(row.get("name") or "").strip():
+                    c["name"] = str(row["name"]).strip()
         storyboard_plan.bump_revision(out)
         return out
-    schema = ('{"cast": [{"id": "c1", "name": "<short label>", "kind": "<character, object or place>", '
-              '"look": "<fixed visual description>"}], '
-              + ", ".join(f'"scene_{k + 1}": ["c1"]' for k in range(n)) + "}")
     existing_assets = [c for c in (plan.get("cast") or []) if isinstance(c, dict)
                        and (str(c.get("origin") or "auto") == "manual" or c.get("accepted")
                             or c.get("variants"))]
     prompt = f"Story: {plan.get('story') or ''}\nScenes:\n{_beats_lines(plan)}\n"
     if existing_assets:
-        prompt += ("Existing assets (reuse their exact id and name in cast and scene_1..scene_N "
+        prompt += ("Existing assets (reuse their exact id and name in cast and cast_per_scene "
                    "when they appear):\n"
                    + "\n".join(f"- {c.get('id')}: {c.get('name')} ({c.get('kind') or 'character'})"
                                for c in existing_assets) + "\n")
     raw = ask(cfg, prompt + "JSON:",
-              None, _system(CAST_SYSTEM.replace("{schema}", schema), "flux"), 400 + 150 * n)
-    d = _parse_json(raw)
+              None, prompt_templates.system("2_cast"), 400 + 150 * n)
+    d = prompt_templates.parse("2_cast", raw)
     cast = [c for c in (out.get("cast") or []) if isinstance(c, dict)]
     by_name = {}
     for c in cast:
@@ -362,7 +368,7 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
             raise ValueError(f"cast entry {i + 1} has no look: {str(raw)[:400]}")
         name = str(row.get("name") or "").strip()
         match = by_name.get(name.lower()) if name else None
-        response_id = str(row.get("id") or "").strip()
+        response_id = str(row.get("cast_id") or "").strip()
         if match is not None:
             row_ids[response_id] = str(match.get("id") or "")
             row_ids[name] = str(match.get("id") or "")
@@ -375,25 +381,29 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
                 match["look"] = look
             if name and "name" not in protected_fields:
                 match["name"] = name
-            kind = str(row.get("kind") or "").strip()
-            if kind and "kind" not in protected_fields:
-                match["kind"] = kind
             continue
         cid = storyboard_plan.allocate_asset_id(out)
         row_ids[response_id] = cid
         row_ids[name] = cid
-        entry = {"id": cid, "name": name or f"cast {i + 1}",
-                            "kind": str(row.get("kind") or "").strip(),
-                            "look": look, "refs": [], "variants": [], "pick": 0,
-                            "origin": "auto", "accepted": False}
+        entry = {"id": cid, "name": name or f"cast {i + 1}", "kind": "",
+                 "look": look, "refs": [], "variants": [], "pick": 0,
+                 "origin": "auto", "accepted": False}
         cast.append(entry)
         by_name[name.lower()] = entry
     ids = {str(c.get("id") or "") for c in out["cast"]}
-    for k in range(n):
-        row = d.get(f"scene_{k + 1}")
-        if not isinstance(row, list):
-            row = []
-        mapped = [row_ids.get(str(x), str(x)) for x in row]
+    for row in (d.get("cast_per_scene") or []):
+        if not isinstance(row, dict):
+            continue
+        try:
+            k = int(row.get("scene_number")) - 1
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= k < n):
+            continue
+        cast_ids = row.get("cast_ids")
+        if not isinstance(cast_ids, list):
+            cast_ids = []
+        mapped = [row_ids.get(str(x), str(x)) for x in cast_ids]
         ref_keep = [str(r) for r in (out["scenes"][k].get("refs") or []) if str(r) in ids]
         out["scenes"][k]["cast"] = list(dict.fromkeys([*(x for x in mapped if x in ids), *ref_keep]))
     storyboard_plan.bump_revision(out)
@@ -401,66 +411,36 @@ def write_cast(cfg: dict, plan: dict, only=None, ask=None) -> dict:
 
 
 def write_fields(cfg: dict, plan: dict, k, ask=None) -> dict:
-    """LLM 3: subject, object, action, foreground, background, style, camera{shot, angle, height,
-    lens, movement} and state (what changed for each cast figure) for scene k. The cast is
-    addressed by NAME in the prompt (the ids stay in the plan); a figure without a state
-    inherits the previous scene's state. The previous text fields are saved as a draft first;
-    scene style empty -> the plan style. Returns a NEW plan."""
+    """LLM 3 (215c: stage 3_storyboard_scenes): the storyboard entry of scene k - beat, shot,
+    camera angle, subject, object, action, foreground, background, light (the decided field
+    mapping). The cast is addressed by NAME in the prompt (the ids stay in the plan). The
+    previous text fields are saved as a draft first; scene style empty -> the plan style.
+    Returns a NEW plan."""
     ask = ask or _default_ask
+    from . import prompt_templates
     scenes = _scenes(plan)
     k = int(k)
     if not (0 <= k < len(scenes)):
         raise ValueError(f"scene {k} does not exist (the plan has {len(scenes)} scenes)")
-    cast = [c for c in (plan.get("cast") or [])
-            if isinstance(c, dict)
-            and (str(c.get("look") or "").strip() or str(c.get("name") or "").strip())]
-    cast_lines = "\n".join(f"{c.get('name') or '?'}: {str(c.get('look') or '').strip() or '(reference image)'}"
-                           for c in cast)
+    cast_lines = _cast_lines(plan)
     neigh = [f"Scene {j + 1} (neighbour): {scenes[j].get('beat') or '(empty)'}"
              for j in (k - 1, k + 1) if 0 <= j < len(scenes)]
-    schema = ('{"subject": "...", "object": "...", "action": "...", "foreground": "...", '
-              '"background": "...", "style": "...", "camera": {"shot": "...", "angle": "...", '
-              '"height": "...", "lens": "...", "movement": "..."}, '
-              '"state": {"<cast name>": "<what changed for this figure compared to the previous scene>"}}')
     raw = ask(cfg, f"Story: {plan.get('story') or ''}\nFilm style: {plan.get('style') or ''}\n"
                    f"Storyboard (all beats):\n{_beats_lines(plan)}\n"
                    + (f"Cast (fixed looks, use the names as-is):\n{cast_lines}\n" if cast_lines else "")
                    + (f"Neighbouring scenes:\n" + "\n".join(neigh) + "\n" if neigh else "")
                    + f"Write the fields of scene {k + 1} only.\nJSON:",
-              None, _system(FIELDS_SYSTEM.replace("{schema}", schema), "camera"), 900)
-    d = _parse_json(raw)
-    if not str(d.get("subject") or "").strip():
+               None, prompt_templates.system("3_storyboard_scenes"), 500)
+    d = prompt_templates.parse("3_storyboard_scenes", raw)
+    rows = d.get("scenes") or []
+    row = rows[0] if rows and isinstance(rows[0], dict) else {}
+    if not str(row.get("main_subject") or "").strip():
         raise ValueError(f"no subject in the LLM answer: {str(raw)[:400]}")
-    cam = d.get("camera")
-    if not isinstance(cam, dict):
-        raise ValueError(f"camera is not an object: {str(raw)[:400]}")
     out = snapshot(plan, str(scenes[k].get("id") or f"s{k + 1}"))
     s = out["scenes"][k]
-    for f in ("subject", "object", "action", "foreground", "background", "style"):
-        s[f] = str(d.get(f) or "").strip()
-    if not isinstance(s.get("camera"), dict):
-        s["camera"] = {k: "" for k in CAMERA_KEYS}
-    for f in CAMERA_KEYS:
-        s["camera"][f] = str(cam.get(f) or "").strip()
-    if not s.get("shot_auto", True) and str(s.get("shot") or "").strip():
-        s["camera"]["shot"] = str(s["shot"]).strip()
+    _apply_scene_entry(s, row)
     if not s["style"]:
         s["style"] = str(plan.get("style") or "")
-    state = d.get("state") if isinstance(d.get("state"), dict) else {}
-    by_name = {str(c.get("name") or ""): c for c in cast}
-    by_id = {str(c.get("id") or ""): c for c in cast}
-    new_state = {}
-    for key, val in state.items():
-        c = by_name.get(str(key)) or by_id.get(str(key))
-        if c is None:
-            continue
-        new_state[str(c.get("name") or "")] = str(val or "").strip()
-    prev_state = scenes[k - 1].get("state") if k > 0 else {}
-    if not isinstance(prev_state, dict):
-        prev_state = {}
-    for name, val in prev_state.items():
-        new_state.setdefault(str(name), str(val or "").strip())
-    s["state"] = new_state
     return out
 
 
