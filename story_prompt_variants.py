@@ -28,29 +28,6 @@ import json
 
 from . import storyboard_plan, story_writer
 
-# 192: the prompt variant stages (start-image prompts + processual Director/action prompts).
-IMAGE_PROMPTS_SYSTEM = (
-    "You write the start-image prompt of ONE scene of a short film: the desired still composition "
-    "the image model must render. Stay faithful to the scene and its cast - the same figures, the "
-    "same setting, the same moment - with only small, controlled variation (emphasis, framing, "
-    "light, detail). The variants are different emphases of the SAME still, never different scenes. "
-    "One concise sentence or phrase, max 25 words, positive words only, never mention images, frames "
-    "or variants. "
-    "Answer ONLY with this JSON:\n"
-    '{"variants": ["<start-image prompt 1>", "<start-image prompt 2>"]}')
-
-ACTION_PROMPTS_SYSTEM = (
-    "You write the prompt for ONE short video shot of a film: the given still is its first frame. "
-    "Write a processual action prompt that describes the MOTION and the action proceeding FROM "
-    "that still - what moves, how, and where the shot goes - not a restatement of the still as a "
-    "static composition. NEVER repeat or paraphrase the static image description. "
-    "Focus ONLY on what moves, how fast/in what direction, and where the shot goes. "
-    "One concise motion sentence in present tense, max 25 words, positive words only "
-    "(never 'no', 'not', 'none', 'without'). Never mention images, frames or the camera. Answer "
-    "ONLY with this JSON:\n"
-    '{"variants": ["<action prompt 1>", "<action prompt 2>"]}')
-
-
 def variant_scene_fields() -> dict:
     """The 192 variant contract fields of a new scene (additive - optional for legacy plans,
     check_plan does not require them): the picked prompt variant is scene.edit (213: on every
@@ -222,18 +199,58 @@ def _merge_variants(scene: dict, kind: str, count: int, texts: list, src_changed
     return out
 
 
-def _variant_texts(raw, unlocked: int) -> list:
-    """The variant texts of an LLM answer (the 'variants' list, non-empty strings, at most
-    unlocked; fewer -> ValueError with the first 400 characters)."""
-    d = story_writer._parse_json(raw)
-    rows = d.get("variants")
+def _variant_texts(raw, vkind: str, unlocked: int) -> list:
+    """The variant texts of an LLM answer for the variant kind (215d: the answer follows
+    the output_template of prompts/templates.json - 'image_prompt' -> stage 4_image_prompts,
+    key 'image_prompts', joined '. '; 'action' -> stage 5_action_prompts, key
+    'action_prompts', joined ', '): prompt_templates.parse (the top-level keys of the stage
+    output_template must be present), each list element joined field by field
+    (prompt_templates.join), empty results dropped, at most unlocked; fewer -> ValueError
+    with the first 400 characters."""
+    from . import prompt_templates
+    stage, key, glue = ({"image_prompt": ("4_image_prompts", "image_prompts", ". "),
+                         "action": ("5_action_prompts", "action_prompts", ", ")}[vkind])
+    d = prompt_templates.parse(stage, raw)
+    rows = d.get(key)
     if not isinstance(rows, list):
-        raise ValueError(f"no variants list in the LLM answer: {str(raw)[:400]}")
-    texts = [str(x).strip() for x in rows if str(x).strip()]
+        raise ValueError(f"no {key} list in the LLM answer: {str(raw)[:400]}")
+    texts = [prompt_templates.join(r, glue) for r in rows]
+    texts = [t for t in texts if t]
     if len(texts) < unlocked:
         raise ValueError(f"the LLM answer has {len(texts)} variants, expected {unlocked}: "
                          f"{str(raw)[:400]}")
     return texts[:unlocked]
+
+
+def _image_prompt_user(out: dict, k: int, count: int, prefix: str = "") -> str:
+    """Build the user prompt for start-image variant generation (215d: the stage
+    4_image_prompts input - the scene fields incl. light, only the cast entries of the
+    scene with a look, the reference slots as before), preserving FLUX image N refs."""
+    s = out["scenes"][k]
+    by_id = {str(c.get("id") or ""): c for c in (out.get("cast") or []) if isinstance(c, dict)}
+    by_scene = {str(sc.get("id") or ""): sc for sc in (out.get("scenes") or []) if isinstance(sc, dict)}
+    ref_lines = []
+    for idx, rid in enumerate(s.get("refs") or [], 1):
+        rec = by_id.get(str(rid))
+        if rec:
+            ref_lines.append(f"image {idx} = {rec.get('name') or rid}: {rec.get('look') or ''}".rstrip(": "))
+        elif str(rid) in by_scene:
+            ref_lines.append(f"image {idx} = previous scene {rid}")
+    light = str(s.get("light") or "").strip()
+    in_scene = {str(c) for c in (s.get("cast") or [])}
+    cast = [c for c in (out.get("cast") or []) if isinstance(c, dict) and str(c.get("look") or "").strip()
+            and (not in_scene or str(c.get("id") or "") in in_scene)]
+    cast_lines = "\n".join(f"{c.get('name') or '?'}: {c.get('look') or ''}".rstrip() for c in cast)
+    return (
+        f"Story: {out.get('story') or ''}\n"
+        f"Scene {k + 1} ({s.get('shot') or 'auto'}): {s.get('beat') or ''}\n"
+        + (f"Light: {light}\n" if light else "")
+        + f"Base image prompt of the scene:\n{story_writer.image_prompt(out, k) or '(empty)'}\n"
+        + ("Reference slots (address them as 'the <name> from image N'):\n" + "\n".join(ref_lines) + "\n" if ref_lines else "No reference slots.\n")
+        + (f"Cast visible in this scene (describe each by its look):\n{cast_lines}\n" if cast_lines else "")
+        + (prefix if prefix else "")
+        + f"Write {count} start-image prompt variants.\nJSON:"
+    )
 
 
 def _targeted_variant(cfg: dict, plan: dict, k: int, vkind: str, ask, variant_id, images=None) -> dict:
@@ -264,16 +281,12 @@ def _targeted_variant(cfg: dict, plan: dict, k: int, vkind: str, ask, variant_id
     if rec.get("locked"):
         raise ValueError(f"variant '{variant_id}' is locked - unlock it before regenerating")
     ask = ask or story_writer._default_ask
+    from . import prompt_templates
     if vkind == "image_prompt":
-        cast = [c for c in (out.get("cast") or []) if isinstance(c, dict) and str(c.get("look") or "").strip()]
-        cast_lines = "\n".join(f"{c.get('name') or '?'}: {c.get('look') or ''}".rstrip() for c in cast)
         raw = ask(cfg,
-                  f"Story: {out.get('story') or ''}\n"
-                  f"Scene {k + 1} beat: {os_.get('beat') or ''}\n"
-                  f"Base image prompt of the scene:\n{story_writer.image_prompt(out, k) or '(empty)'}\n"
-                  + (f"Cast (fixed looks, use the names as-is):\n{cast_lines}\n" if cast_lines else "")
-                  + f"(replacing variant {variant_id})\nWrite 1 start-image prompt variants.\nJSON:",
-                  None, story_writer._system(IMAGE_PROMPTS_SYSTEM, "camera"), 400)
+                  _image_prompt_user(out, k, 1, f"(replacing variant {variant_id})\n"),
+                  None, prompt_templates.system("4_image_prompts", variant_count=1,
+                                                scene_number=k + 1), 400)
     else:
         src = _action_prompt_src(out, k)
         ask_images = list(images or [])
@@ -283,8 +296,10 @@ def _targeted_variant(cfg: dict, plan: dict, k: int, vkind: str, ask, variant_id
             context = f"The still of the shot (the picked start-image prompt): {src.get('prompt') or '(empty)'}"
         raw = ask(cfg, f"Scene {k + 1} beat: {os_.get('beat') or ''}\n{context}\n"
                        f"(replacing variant {variant_id})\nWrite 1 processual action prompts.\nJSON:",
-                  ask_images or None, story_writer._system(ACTION_PROMPTS_SYSTEM, "camera"), 200)
-    texts = _variant_texts(raw, 1)
+                  ask_images or None,
+                  prompt_templates.system("5_action_prompts", variant_count=1,
+                                          scene_number=k + 1), 200)
+    texts = _variant_texts(raw, vkind, 1)
     rec["text"] = str(texts[0]).strip()
     rec["stale"] = False
     pick_key = "prompt_pick" if vkind == "image_prompt" else "action_pick"
@@ -334,16 +349,12 @@ def write_image_prompts(cfg: dict, plan: dict, k, counts=None, ask=None, variant
     unlocked_n = sum(1 for rec in s["prompt_variants"] if not rec.get("locked"))
     if unlocked_n:
         ask = ask or story_writer._default_ask
-        cast = [c for c in (out.get("cast") or []) if isinstance(c, dict) and str(c.get("look") or "").strip()]
-        cast_lines = "\n".join(f"{c.get('name') or '?'}: {c.get('look') or ''}".rstrip() for c in cast)
+        from . import prompt_templates
         raw = ask(cfg,
-                  f"Story: {out.get('story') or ''}\n"
-                  f"Scene {k + 1} beat: {s.get('beat') or ''}\n"
-                  f"Base image prompt of the scene:\n{story_writer.image_prompt(out, k) or '(empty)'}\n"
-                  + (f"Cast (fixed looks, use the names as-is):\n{cast_lines}\n" if cast_lines else "")
-                  + f"Write {unlocked_n} start-image prompt variants.\nJSON:",
-                  None, story_writer._system(IMAGE_PROMPTS_SYSTEM, "camera"), 300 * unlocked_n + 100)
-        texts = _variant_texts(raw, unlocked_n)
+                  _image_prompt_user(out, k, unlocked_n),
+                  None, prompt_templates.system("4_image_prompts", variant_count=unlocked_n,
+                                                scene_number=k + 1), 300 * unlocked_n + 100)
+        texts = _variant_texts(raw, "image_prompt", unlocked_n)
     else:
         texts = []
     _merge_variants(s, "p", n, texts, src_changed)
@@ -396,15 +407,17 @@ def write_action_prompts(cfg: dict, plan: dict, k, counts=None, images=None, ask
     unlocked_n = sum(1 for rec in s["action_variants"] if not rec.get("locked"))
     if unlocked_n:
         ask = ask or story_writer._default_ask
+        from . import prompt_templates
         ask_images = list(images or [])
         if ask_images:
             context = "The image is the first frame of the shot (the picked rendered still)."
         else:
             context = f"The still of the shot (the picked start-image prompt): {src.get('prompt') or '(empty)'}"
         prompt_text = f"Scene {k + 1} beat: {s.get('beat') or ''}\n{context}\nWrite {unlocked_n} processual action prompts.\nJSON:"
-        sys_prompt = story_writer._system(ACTION_PROMPTS_SYSTEM, "camera")
+        sys_prompt = prompt_templates.system("5_action_prompts", variant_count=unlocked_n,
+                                             scene_number=k + 1)
         raw = ask(cfg, prompt_text, ask_images or None, sys_prompt, 150 * unlocked_n + 60)
-        texts = _variant_texts(raw, unlocked_n)
+        texts = _variant_texts(raw, "action", unlocked_n)
         still_words = {w for w in str(src.get("prompt") or "").lower().split() if len(w) > 2}
         def _too_similar(t):
             ws = {w for w in str(t or "").lower().split() if len(w) > 2}
@@ -413,7 +426,7 @@ def write_action_prompts(cfg: dict, plan: dict, k, counts=None, images=None, ask
             raw = ask(cfg,
                       prompt_text + "\nIMPORTANT: Do NOT paraphrase the static image prompt. Describe ONLY the motion and action.",
                       ask_images or None, sys_prompt, 150 * unlocked_n + 60)
-            texts = _variant_texts(raw, unlocked_n)
+            texts = _variant_texts(raw, "action", unlocked_n)
     else:
         texts = []
     _merge_variants(s, "a", n, texts, src_changed)

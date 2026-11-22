@@ -30,8 +30,10 @@ picked start-image prompt is written into edit on EVERY scene (also the ones wit
 BEATS_SYSTEM/CAST_SYSTEM/FIELDS_SYSTEM constants are gone; write_beats fills the full scene
 entry (beat, shot, camera angle, subject, object, action, foreground, background, light), so
 "Write scenes" runs 4 steps (beats, cast, image_prompts, action_prompts) and write_fields is
-the "Rewrite scene" of one scene; only write_transition still appends the storyboard_skill
-camera section (TRANSITION_SYSTEM stays until 215d).
+the "Rewrite scene" of one scene. 215d: write_transition uses the stage 5_action_prompts
+template (text-only: the beat of both scenes, the chosen image prompt of the scene and the
+end image prompt of the next scene) - TRANSITION_SYSTEM and the _system(section) helper are
+gone, no storyboard_skill section is appended anymore.
 """
 
 from __future__ import annotations
@@ -51,16 +53,6 @@ DRAFT_KEYS = ("beat", "shot", "shot_auto", "mood", "intention", "subject", "obje
               "foreground", "background", "light", "style", "camera", "state", "edit", "transition")
 
 
-TRANSITION_SYSTEM = (
-    "You write the prompt for one short video shot: image 1 is its first frame, image 2 its last "
-    "frame. Write exactly ONE flowing sentence in present tense, max 40 words, that names the start "
-    "state (what the scene looks like in the first frame), describes the gradual shift - motion, "
-    "light, weather, season, materials, atmosphere - and arrives at the end state of the last frame, "
-    "so a video model can animate the transition smoothly. Describe only what is there and what "
-    "happens, in positive words (never 'no', 'not', 'none', 'without'). Never mention images, frames "
-    "or the camera. Answer ONLY with this JSON:\n"
-    '{"transition": "<one sentence>"}')
-
 def _default_ask(cfg, text, images, system, max_tokens):
     """The default ask: llm_nodes.llm_gen (llm_nodes.py:172); images=None -> text only (image_urls,
     llm_nodes.py:115). Imported lazily so this module stays importable without the node stack."""
@@ -68,13 +60,6 @@ def _default_ask(cfg, text, images, system, max_tokens):
     temperature = float(cfg.get("temperature", 0.7))
     seed = int(cfg.get("seed", 0))
     return llm_nodes.llm_gen(cfg, text, images, system, max_tokens, temperature, seed)
-
-
-def _system(base: str, section: str) -> str:
-    """The stage system prompt + the matching storyboard skill section (storyboard_skill.load,
-    read at call time so the user can edit the file without a restart)."""
-    from . import storyboard_skill
-    return base + "\n\n" + storyboard_skill.load(section)
 
 
 def repair_json_object(text: str) -> str | None:
@@ -538,10 +523,13 @@ def image_prompt(plan: dict, k) -> str:
 
 
 def write_transition(cfg: dict, plan: dict, k, images, ask=None) -> dict:
-    """LLM 4 with images = [image of scene k, image of scene k+1] (file paths, as image_urls
-    takes them). One sentence, present tense, what happens in the video from scene k to k+1,
-    positive words only (pattern llm_nodes.LLM_SYSTEM, llm_nodes.py:42). Last scene -> "".
-    Returns a NEW plan."""
+    """The transition prompt for the video shot from scene k to scene k+1 (215d: stage
+    5_action_prompts, text-only - the stage input lists no images, so the ask sends the beat
+    of both scenes plus the chosen image prompt of the scene and the end image prompt of the
+    next scene as text). The first entry of the action_prompts answer (prompt_templates.join,
+    ', ' glue) becomes the transition. The images parameter (the 2 scene images, file paths)
+    is still validated (exactly 2) because writer_nodes passes it for the pair-to-pair
+    contract. Last scene -> "". Returns a NEW plan."""
     scenes = _scenes(plan)
     k = int(k)
     if not (0 <= k < len(scenes)):
@@ -557,12 +545,17 @@ def write_transition(cfg: dict, plan: dict, k, images, ask=None) -> dict:
     if len(ask_images) != 2:
         raise ValueError(f"write_transition needs exactly 2 images (scene {k + 1} and scene {k + 2}), "
                          f"got {len(ask_images)}")
-    raw = ask(cfg, f"Scene {k + 1}: {scenes[k].get('beat') or ''}\nScene {k + 2}: "
-                   f"{scenes[k + 1].get('beat') or ''}\nImage 1 is the first frame, image 2 the last "
-                   f"frame of the video shot.\nJSON:",
-              ask_images, _system(TRANSITION_SYSTEM, "camera"), 120)
-    d = _parse_json(raw)
-    t = str(d.get("transition") or "").strip()
+    from . import prompt_templates
+    chosen = str(scenes[k].get("edit") or "").strip()
+    end = str(scenes[k + 1].get("edit") or "").strip()
+    raw = ask(cfg, f"Scene {k + 1}: {scenes[k].get('beat') or ''}\n"
+                   f"Chosen image prompt: {chosen or '(empty)'}\n"
+                   f"End image prompt: {end or '(empty)'}\nJSON:",
+              None, prompt_templates.system("5_action_prompts", variant_count=1,
+                                            scene_number=k + 1), 200)
+    d = prompt_templates.parse("5_action_prompts", raw)
+    rows = d.get("action_prompts")
+    t = prompt_templates.join(rows[0], ", ") if isinstance(rows, list) and rows else ""
     if not t:
         raise ValueError(f"no transition in the LLM answer: {str(raw)[:400]}")
     out["scenes"][k]["transition"] = t
