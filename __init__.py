@@ -46,6 +46,7 @@ _CHUNK_UPSCALE_NODE_LIST = _import_node_list("chunk_upscale_nodes", "CHUNK_UPSCA
 _RELAYVSR_NODE_LIST = _import_node_list("relayvsr_nodes", "RELAYVSR_NODE_LIST")
 # 2026-11-11: Infinite Movie · LLM (Auto Prompts via an OpenAI-compatible vision server, story mode).
 _LLM_NODE_LIST = _import_node_list("llm_nodes", "LLM_NODE_LIST")
+_LLM_CONTROL_NODE_LIST = _import_node_list("llm_control_nodes", "LLM_CONTROL_NODE_LIST")
 _AUDIO_NODE_LIST = _import_node_list("audio_nodes", "AUDIO_NODE_LIST")
 # 2026-11-03: film display at the end of the chain (preview + "Saved" status).
 _FILM_NODE_LIST = _import_node_list("film_nodes", "FILM_NODE_LIST")
@@ -64,6 +65,12 @@ try:
     importlib.import_module(".version_check", __name__)
 except Exception as e:  # noqa: BLE001
     print(f"[InfiniteMovie] failed to import version_check: {e}")
+
+# 215a: prompt templates (routes /infinite_movie/templates*, no nodes).
+try:
+    importlib.import_module(".prompt_templates", __name__)
+except Exception as e:  # noqa: BLE001
+    print(f"[InfiniteMovie] failed to import prompt_templates: {e}")
 
 
 def _register_upscale_universal_copy():
@@ -110,7 +117,7 @@ class InfiniteMovieExtension(ComfyExtension):
     async def get_node_list(self):
         return (NODE_LIST + _AUTOPROMPT_NODE_LIST +
                 _RETIME_NODE_LIST + _REVIEW_NODE_LIST + _ENGINE_NODE_LIST + _IMAGE_ENGINE_NODE_LIST +
-                _SETTINGS_NODE_LIST + _WRITER_NODE_LIST + _ARTIST_NODE_LIST + _CHUNK_UPSCALE_NODE_LIST + _RELAYVSR_NODE_LIST + _LLM_NODE_LIST + _AUDIO_NODE_LIST + _FILM_NODE_LIST +
+                _SETTINGS_NODE_LIST + _WRITER_NODE_LIST + _ARTIST_NODE_LIST + _CHUNK_UPSCALE_NODE_LIST + _RELAYVSR_NODE_LIST + _LLM_NODE_LIST + _LLM_CONTROL_NODE_LIST + _AUDIO_NODE_LIST + _FILM_NODE_LIST +
                 _GIF_NODE_LIST + _LOOP_NODE_LIST)
 
 

@@ -1,0 +1,110 @@
+{
+  "_about": "LLM prompt templates of the Writer chain (5 stages). Documentation + flowchart: prompts/templates.md. User edits: prompts/templates.user.json (same keys, only changed entries; delete it = original). A one-item list in output_template is sent with {variant_count} items; an object item is joined field by field into one prompt text.",
+  "shared_rules": "You are the writer of a short-film pipeline (story -> storyboard -> FLUX still -> LTX video). Use only what the input gives; invent nothing (no new props, weapons, lights or characters). Write only what can be seen. Positive words only (never no, not, none, without). Plain English. Fill the JSON output template: replace every <...> with its content and keep the keys. Answer ONLY with the JSON.",
+  "stages": {
+    "1_refine_story": {
+      "used_by": "Writer: button Refine",
+      "input": [
+        "raw_story",
+        "scene_count"
+      ],
+      "instruction": "Rewrite the raw story into exactly {scene_count} lines, one line per scene, each line ONE visible moment in one plain present-tense sentence. Line 1 = the opening situation. The LAST line = the ending of the raw story. If the raw story has more steps than {scene_count}, merge neighbouring MIDDLE steps; if fewer, split a step into its visible stages. Keep every turn and every change of place of the raw story; merge only steps that happen in the same moment. Each line follows from the one before. No camera, lens or light terms.",
+      "output_template": {
+        "story_lines": [
+          "<scene 1: opening moment>",
+          "<...>",
+          "<scene {scene_count}: the ending>"
+        ]
+      }
+    },
+    "2_cast": {
+      "used_by": "Writer: button Write prompts (step 1 of 2)",
+      "input": [
+        "story_lines"
+      ],
+      "instruction": "List every character, important prop and the main place that appears in at least 2 scenes. look = a short natural phrase of max 12 words (\"a tall silver cyborg with a red visor\"), never a tag list; use only what the story says plus natural colors and build. Two similar characters differ by color or size, never by added clothing or accessories. Then list for each scene the cast ids visible in it.",
+      "output_template": {
+        "cast": [
+          {
+            "cast_id": "c1",
+            "name": "<short label>",
+            "look": "<natural phrase, max 12 words>"
+          }
+        ],
+        "cast_per_scene": [
+          {
+            "scene_number": 1,
+            "cast_ids": [
+              "<ids visible in this scene>"
+            ]
+          }
+        ]
+      }
+    },
+    "3_storyboard_scenes": {
+      "used_by": "Writer: button Write prompts (step 2 of 2)",
+      "input": [
+        "story_lines",
+        "cast",
+        "scene_numbers"
+      ],
+      "instruction": "Write the storyboard entry of every requested scene number, in order (the other story lines are context). Choose the shot size from what must be visible: a place, an arrival or several figures -> wide or medium; a face or reaction -> close-up; a small object -> extreme close-up. light = the time of day and light source of the story; it stays the same in every scene unless the story changes it. continues_previous_scene = yes when this scene shows the same place or the same figures right after the previous scene (so its image is the reference for this one), else no; scene 1 = no.",
+      "output_template": {
+        "scenes": [
+          {
+            "scene_number": 1,
+            "beat": "<what happens, one sentence, max 15 words>",
+            "shot_size": "<wide | medium | close-up | extreme close-up>",
+            "camera_angle": "<eye level | low angle | high angle | top view>",
+            "main_subject": "<main figure or object>",
+            "acts_on": "<what the subject acts on or with, or empty>",
+            "subject_action": "<what it does in this moment>",
+            "foreground": "<what is close to the viewer, or empty>",
+            "background": "<what is behind>",
+            "light": "<time of day and light source, e.g. night, one floodlight>",
+            "continues_previous_scene": "<yes | no>"
+          }
+        ]
+      }
+    },
+    "4_image_prompts": {
+      "used_by": "Artist: per scene, start image for FLUX",
+      "input": [
+        "scene",
+        "cast_in_scene",
+        "reference_slots",
+        "variant_count"
+      ],
+      "instruction": "Write {variant_count} start-image prompts for scene {scene_number} for the FLUX image model: one still photo each. Describe the figures by their LOOK (never by name). A still has no motion: never the words camera, lens, movement or mm. Use 'the <name> from image N' only for listed reference slots. Keep the scene's light exactly. The prompts differ in framing or angle only. All fields together max 35 words.",
+      "output_template": {
+        "image_prompts": [
+          {
+            "shot": "<shot size and angle>",
+            "figures": "<each visible figure by its look and what it does>",
+            "place": "<where, max 8 words>",
+            "light_style": "<the scene's light, style>"
+          }
+        ]
+      }
+    },
+    "5_action_prompts": {
+      "used_by": "Director: per scene, video motion for LTX",
+      "input": [
+        "scene.beat",
+        "chosen_image_prompt",
+        "end_image_prompt (optional)",
+        "variant_count"
+      ],
+      "instruction": "Write {variant_count} prompts for the LTX video shot of scene {scene_number} that starts from the given still. Describe ONLY what moves next: the figures' action (who, direction, speed), then changes of light or things, then the camera. If an end image is given, the motion arrives at it. Do not describe the still again. camera = exactly one of: pushes in, pulls back, tracks left, tracks right, pans across, circles around, tilts upward, rises, static camera; add a speed word (slowly, steadily, quickly) except for static camera. Never the words image, frame, shot, variant or mm. All fields together max 30 words.",
+      "output_template": {
+        "action_prompts": [
+          {
+            "motion": "<what moves next: who, direction, speed>",
+            "change": "<change of light or things, or empty>",
+            "camera": "<camera term + speed word>"
+          }
+        ]
+      }
+    }
+  }
+}
