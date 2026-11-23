@@ -113,6 +113,23 @@ def _unload(kind: str, base: str, mid: str) -> None:
         _http(f"{base}/api/generate", {"model": mid, "keep_alive": 0}, timeout=60)
 
 
+def control(data: dict) -> dict:
+    """POST /infinite_movie/llm_control body {endpoint, model, action}: acts at once on the endpoint
+    (no queue). action is "load" or "unload" only; never raises."""
+    data = data or {}
+    endpoint = str(data.get("endpoint") or "")
+    model = str(data.get("model") or "")
+    action = str(data.get("action") or "")
+    if action not in ("load", "unload"):
+        return {"ok": False, "message": "bad action"}
+    try:
+        text = run(endpoint, "auto", action, model)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "message": str(e)}
+    lines = text.splitlines()
+    return {"ok": True, "message": lines[0] if lines else "", "status": text}
+
+
 class InfiniteMovieLLMLoadUnload(io.ComfyNode):
     @classmethod
     def define_schema(cls):
@@ -161,3 +178,29 @@ class InfiniteMovieLLMLoadUnload(io.ComfyNode):
 
 
 LLM_CONTROL_NODE_LIST = [InfiniteMovieLLMLoadUnload]
+
+
+def _register_route():
+    """POST /infinite_movie/llm_control -> control (only from this computer: the server would otherwise
+    load/unload models on any URL for anyone on the network)."""
+    import asyncio
+    try:
+        from aiohttp import web
+        from server import PromptServer
+
+        from .settings_nodes import _own_addresses
+
+        @PromptServer.instance.routes.post("/infinite_movie/llm_control")
+        async def _control(request):
+            if (request.remote or "") not in _own_addresses():
+                return web.json_response({"ok": False, "message": "only from this computer"}, status=403)
+            try:
+                data = await request.json()
+            except Exception:  # noqa: BLE001
+                data = {}
+            return web.json_response(await asyncio.to_thread(control, data))
+    except Exception as e:  # noqa: BLE001
+        print(f"[InfiniteMovieLLMControl] llm_control route not registered: {e}")
+
+
+_register_route()
