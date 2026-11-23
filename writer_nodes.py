@@ -250,7 +250,11 @@ def run_stage(stage, plan, only=None, llm=None, ask=None, seed=None, counts=None
         story = str(d.get("story") or "").strip()
         if not story:
             raise ValueError("the story is empty - write the idea in the Writer first")
-        shots, style = clip_prompts.parse(ask(cfg, story, None, system, 1500))
+        # {shots} in the file = the Writer's scene count (the counter in the toolbar = the plan's scenes)
+        want = len([x for x in d.get("scenes") or [] if isinstance(x, dict)]) or int(d.get("n") or 4)
+        system = clip_prompts.fill(system, want)
+        shots, style = clip_prompts.parse(ask(cfg, story, None, system, 400 + 350 * want))
+        shots = shots[:want]
         return clip_prompts.apply(d, shots, style)
     if stage == "beats":
         return story_writer.write_beats(cfg, d, only=_scene_index(d, only), ask=ask)

@@ -40,6 +40,11 @@ def read(name: str) -> str:
         return f.read().strip()
 
 
+def fill(text: str, shots: int) -> str:
+    """The prompt text with its placeholders filled: {shots} = the Writer's scene count."""
+    return str(text or "").replace("{shots}", str(int(shots)))
+
+
 def parse(answer: str) -> tuple[list[dict], str]:
     """The LLM JSON answer -> ([{title, time, camera, image, action, sound}], style).
     Takes the outermost {...} (a ```json fence around it is fine); anything else raises."""
