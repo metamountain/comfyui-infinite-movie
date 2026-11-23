@@ -175,11 +175,6 @@ function sceneRow(node, plan, scene, sceneIndex, counts) {
     if (scene) textControls(node, card, scene, "action_variants", k);
     row.appendChild(card);
   }
-  if(scene) {
-    const generate=el("div","ima-controls");
-    actionButton(generate,"Generate scene images",()=>requestImages(node,Array.from({length:counts.images},(_,k)=>[scene.id,k]).filter(([,k])=>!scene.variants?.[k]?.file)),"ima-b-genall");
-    row.firstElementChild?.appendChild(generate);
-  }
   st.board.appendChild(row);
   return row;   // the cells are one module (180x180, grid CSS) - no content sizing
 }

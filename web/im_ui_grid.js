@@ -276,7 +276,7 @@ const CSS = `
 .ima-root .ima-b-wider { width:60px; }
 .ima-root .ima-b-apply { width:60px; }
 .ima-root .ima-b-cancel { width:60px; }
-.ima-root .ima-b-genall { width:150px; } /* "Generate all assets" (head) / "Generate scene images" (card) */
+.ima-root .ima-b-genall { width:150px; } /* "Generate all assets" (head) */
 .ima-root .ima-edit-actions { position:relative; z-index:6; }
 .ima-root .ima-cell textarea { width:100%; height:60px; min-height:60px; flex:none; box-sizing:border-box;
   background:var(--comfy-input-bg); color:var(--input-text); font:13px/${BAR}px system-ui; resize:none;
