@@ -152,7 +152,10 @@ const CSS = `
 .imw-root .imw-instr-restore { margin-left:auto; width:110px; flex:none; height:${BAR}px; border:1px solid var(--border-color);
   background:var(--comfy-input-bg); color:var(--input-text); cursor:pointer; font:600 12px system-ui;
   border-radius:0; padding:0 5px; }
-.imw-root .imw-instr-head .imw-prompt { width:140px; flex:none; height:${BAR}px; box-sizing:border-box;
+.imw-root .imw-hdr > .imw-hdr-scenes { display:flex; align-items:center; gap:10px; padding:0 0 0 10px;
+  box-sizing:border-box; overflow:visible; }
+.imw-root .imw-hdr-scenes > span { width:60px; flex:none; overflow:hidden; }
+.imw-root .imw-hdr .imw-prompt { width:100px; text-transform:none; letter-spacing:normal; flex:none; height:${BAR}px; box-sizing:border-box;
   border:1px solid var(--border-color); background:var(--comfy-input-bg); color:var(--input-text);
   font:600 12px/${BAR}px system-ui; padding:0 5px; border-radius:0; }
 .imw-root .imw-instr-cols { display:grid; grid-template-columns:270px 270px; gap:10px; flex:1; min-height:0; }

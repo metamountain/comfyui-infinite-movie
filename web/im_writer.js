@@ -532,9 +532,11 @@ export function render(node) {
   const hdr = el("div", "imw-hdr");
   const colTitles = ["Scene · Camera", "Image Prompt", "Director Prompt"];
   colTitles.forEach((title, idx) => {
-    const col = el("div", null, title);
+    const col = el("div", null, idx ? title : null);
     col.style.left = `${idx * (MODULE + GAP)}px`;
     col.style.width = `${MODULE}px`;
+    // column 1 = "Scenes" + the prompt-file select (it decides how Write scenes fills this column)
+    if (!idx) { col.className = "imw-hdr-scenes"; col.append(el("span", null, "Scenes"), st.selPrompt); }
     hdr.appendChild(col);
   });
   st.board.appendChild(hdr);
@@ -658,8 +660,7 @@ function addWriter(node) {
   tb.append(cnt, bWrite, bImg, bDir, bLayout, pbar);
   const board = el("div", "imsb-bd");
   const instructions = promptInstructions(node);
-  // the prompt-file select sits in the LLM-rules head, between the heading and Restore
-  instructions.querySelector(".imw-instr-head").insertBefore(selPrompt, instructions.querySelector(".imw-instr-restore"));
+  // the prompt-file select sits in the column-1 header (render)
   // The story panel is the Writer's top band (top 80, height 580): the raw story box and the refined
   // story box (grid CSS). The scene rows start below it (top 720); the LLM-rules panel is below the rows.
   root.append(tb, board, storyPanel.root, instructions);
