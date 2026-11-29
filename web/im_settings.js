@@ -192,7 +192,12 @@ app.registerExtension({
           cb.label = `${res.ok ? "🟢" : "🔴"} ${res.message}`;
           cb.tooltip = res.message;
           // 217: keep the found model on the node - the Load button uses it when the model field is empty.
-          if (res.ok && res.model) { this.properties = this.properties || {}; this.properties.im_check_model = res.model; }
+          // The endpoint is stored with it: a model found on another server is never loaded here.
+          if (res.ok && res.model) {
+            this.properties = this.properties || {};
+            this.properties.im_check_model = res.model;
+            this.properties.im_check_endpoint = val("endpoint");
+          }
           const mw = this.widgets?.find((x) => x.name === "model");
           if (mw) mw.label = res.ok && res.model && !val("model") ? `model (auto: ${res.model})` : undefined;
           this.setDirtyCanvas?.(true, true);
@@ -201,49 +206,47 @@ app.registerExtension({
         cb.options = { ...(cb.options || {}), serialize: false };
         cb.tooltip = "Asks the server once for its models. Green = reachable (shows the model that will answer).";
       }
-      // 217: unload/load act at once on the endpoint (no queue, no POST /prompt).
-      const UNLOAD = "⏏ Unload model";
-      if (!this.widgets?.find((w) => w.name === UNLOAD)) {
-        const ub = this.addWidget("button", UNLOAD, null, async () => {
+      // 217: unload/load act at once on the endpoint (no queue, no POST /prompt). The result shows on the
+      // button for a few seconds (full model list in the tooltip), then the button gets its name back.
+      const llmButton = (name, tooltip, busy, action, pickModel) => {
+        if (this.widgets?.find((w) => w.name === name)) return;
+        const b = this.addWidget("button", name, null, async () => {
+          if (b._imBusy) return;
           const val = (k) => String(this.widgets?.find((x) => x.name === k)?.value ?? "");
-          ub.label = "⏳ unloading ...";
+          const show = (label, tip) => {
+            clearTimeout(b._imReset);
+            b.label = label;
+            b.tooltip = tip;
+            this.setDirtyCanvas?.(true, true);
+            b._imReset = setTimeout(() => { b.label = name; b.tooltip = tooltip; this.setDirtyCanvas?.(true, true); }, 6000);
+          };
+          const model = pickModel(val);
+          if (model === null) { show("🔴 set model or run Check first", tooltip); return; }
+          clearTimeout(b._imReset);
+          b._imBusy = true;
+          b.label = busy;
           this.setDirtyCanvas?.(true, true);
           let res;
           try {
             const r = await api.fetchApi("/infinite_movie/llm_control", { method: "POST",
-              body: JSON.stringify({ endpoint: val("endpoint"), model: val("model"), action: "unload" }) });
+              body: JSON.stringify({ endpoint: val("endpoint"), model, action }) });
             res = await r.json();
           } catch (e) { res = { ok: false, message: String(e) }; }
-          ub.label = `${res.ok ? "🟢" : "🔴"} ${res.message}`;
-          ub.tooltip = res.status || res.message;
-          this.setDirtyCanvas?.(true, true);
+          b._imBusy = false;
+          show(`${res.ok ? "🟢" : "🔴"} ${res.message}`, res.status || res.message);
         });
-        ub.serialize = false;
-        ub.options = { ...(ub.options || {}), serialize: false };
-        ub.tooltip = "Frees the LLM's VRAM now (BeeLlama or Ollama). Empty model = all loaded models.";
-      }
-      const LOAD = "▶ Load model";
-      if (!this.widgets?.find((w) => w.name === LOAD)) {
-        const lb = this.addWidget("button", LOAD, null, async () => {
-          const val = (k) => String(this.widgets?.find((x) => x.name === k)?.value ?? "");
-          const model = val("model") || String(this.properties?.im_check_model ?? "");
-          if (!model) { lb.label = "🔴 set model or run Check first"; return; }
-          lb.label = "⏳ loading ...";
-          this.setDirtyCanvas?.(true, true);
-          let res;
-          try {
-            const r = await api.fetchApi("/infinite_movie/llm_control", { method: "POST",
-              body: JSON.stringify({ endpoint: val("endpoint"), model, action: "load" }) });
-            res = await r.json();
-          } catch (e) { res = { ok: false, message: String(e) }; }
-          lb.label = `${res.ok ? "🟢" : "🔴"} ${res.message}`;
-          lb.tooltip = res.status || res.message;
-          this.setDirtyCanvas?.(true, true);
+        b.serialize = false;
+        b.options = { ...(b.options || {}), serialize: false };
+        b.tooltip = tooltip;
+      };
+      llmButton("⏏ Unload model", "Frees the LLM's VRAM now (llama.cpp router or Ollama). Empty model = all loaded models.",
+        "⏳ unloading ...", "unload", (val) => val("model"));
+      llmButton("▶ Load model", "Loads the model now (model field, else the one Check found on this endpoint).",
+        "⏳ loading ...", "load", (val) => {
+          if (val("model")) return val("model");
+          const p = this.properties || {};
+          return p.im_check_model && p.im_check_endpoint === val("endpoint") ? String(p.im_check_model) : null;
         });
-        lb.serialize = false;
-        lb.options = { ...(lb.options || {}), serialize: false };
-        lb.tooltip = "Loads the model now (model field, else the one Check found).";
-      }
       // 2026-11-11 (user: "can't see the result of the plan"): plan shown read-only (selectable, copyable) at the
       // bottom; kept in properties.im_plan so it survives a reload. Filled by the event infinite_movie.storyboard.
       if (!this.widgets?.find((w) => w.name === "im_plan")) {

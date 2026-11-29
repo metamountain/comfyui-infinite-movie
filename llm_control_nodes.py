@@ -69,12 +69,21 @@ def ollama_models(base: str) -> dict[str, str]:
 
 
 def _wait(list_fn, base: str, mid: str, want: str, timeout: int) -> str:
+    """Poll until mid reaches `want`; a model that vanished from the list counts as unloaded."""
     t0 = time.time()
     while True:
-        st = list_fn(base).get(mid, "?")
+        st = list_fn(base).get(mid, "unloaded" if want == "unloaded" else "?")
         if st == want or time.time() - t0 > timeout:
             return st
         time.sleep(2)
+
+
+def _unload_wait(kind: str, list_fn, base: str, mid: str, timeout: int) -> None:
+    """Unload mid and wait; raises when it is still not unloaded after `timeout` (never a silent success)."""
+    _unload(kind, base, mid)
+    st = _wait(list_fn, base, mid, "unloaded", timeout)
+    if st != "unloaded":
+        raise RuntimeError(f"{mid} did not unload within {timeout}s (status: {st})")
 
 
 def run(endpoint: str, backend: str, action: str, model: str, keep_alive: str = "30m", timeout: int = 300) -> str:
@@ -83,15 +92,21 @@ def run(endpoint: str, backend: str, action: str, model: str, keep_alive: str = 
     list_fn = router_models if kind == "llama.cpp router" else ollama_models
     models = list_fn(base)
     model = (model or "").strip()
+    if kind == "Ollama" and model and model not in models and f"{model}:latest" in models:
+        model = f"{model}:latest"   # Ollama accepts the short name; the lists use the tagged one
     if action == "status":
         pass
     elif action == "unload all" or (action == "unload" and not model):
+        failed = []
         for mid in [m for m, s in models.items() if s not in ("unloaded", "?")]:
-            _unload(kind, base, mid)
-            _wait(list_fn, base, mid, "unloaded", timeout)
+            try:
+                _unload_wait(kind, list_fn, base, mid, timeout)
+            except Exception as e:  # noqa: BLE001 - try the others, report all at the end
+                failed.append(str(e))
+        if failed:
+            raise RuntimeError("; ".join(failed))
     elif action == "unload":
-        _unload(kind, base, model)
-        _wait(list_fn, base, model, "unloaded", timeout)
+        _unload_wait(kind, list_fn, base, model, timeout)
     elif action == "load":
         if not model:
             raise ValueError("load needs a model id (see the status output)")
@@ -103,7 +118,7 @@ def run(endpoint: str, backend: str, action: str, model: str, keep_alive: str = 
         if st != "loaded":
             raise RuntimeError(f"{model} did not load within {timeout}s (status: {st})")
     models = list_fn(base)
-    return f"{kind} @ {base}\n" + "\n".join(f"{s:>9}  {m}" for m, s in sorted(models.items())) or "(no models)"
+    return f"{kind} @ {base}\n" + ("\n".join(f"{s:>9}  {m}" for m, s in sorted(models.items())) or "(no models)")
 
 
 def _unload(kind: str, base: str, mid: str) -> None:
@@ -113,21 +128,28 @@ def _unload(kind: str, base: str, mid: str) -> None:
         _http(f"{base}/api/generate", {"model": mid, "keep_alive": 0}, timeout=60)
 
 
+CONTROL_TIMEOUT_S = 60   # a button must not hang for minutes (the graph node keeps the long default)
+
+
 def control(data: dict) -> dict:
     """POST /infinite_movie/llm_control body {endpoint, model, action}: acts at once on the endpoint
-    (no queue). action is "load" or "unload" only; never raises."""
+    (no queue). action is "load" or "unload" only; never raises. message says what happened,
+    status holds the full model list."""
     data = data or {}
     endpoint = str(data.get("endpoint") or "")
-    model = str(data.get("model") or "")
+    model = str(data.get("model") or "").strip()
     action = str(data.get("action") or "")
     if action not in ("load", "unload"):
         return {"ok": False, "message": "bad action"}
     try:
-        text = run(endpoint, "auto", action, model)
+        text = run(endpoint, "auto", action, model, timeout=CONTROL_TIMEOUT_S)
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "message": str(e)}
-    lines = text.splitlines()
-    return {"ok": True, "message": lines[0] if lines else "", "status": text}
+    if action == "load":
+        message = f"loaded {model}"
+    else:
+        message = f"unloaded {model}" if model else "all models unloaded"
+    return {"ok": True, "message": message, "status": text}
 
 
 class InfiniteMovieLLMLoadUnload(io.ComfyNode):
