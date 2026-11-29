@@ -1,10 +1,10 @@
 // Storyboard (Writer/Artist) geometry = the binding layout grid (docs/ui-raster.md, user 2026-11-20):
 // one module 180x180, gap 20, margin 20, toolbar 40, header 20. Every cell is one module; rows are
 // ALWAYS 180 high (never content-sized). Node width = 20 + columns*200.
-import { boardGeometry } from "./im_storyboard_model.js";
-import { boardFormat } from "./im_storyboard_io.js";
-import { settingsNodeOf, getLink } from "./im_common.js";
-import { MODULE, GAP, MARGIN, PAD, BAR, TOOLBAR, BAND, ROW_TOP } from "./im_ui_grid.js";
+import { boardGeometry } from "../im_storyboard_model.js";
+import { boardFormat } from "../im_storyboard_io.js";
+import { settingsNodeOf, getLink } from "../im_common.js";
+import { MODULE, GAP, MARGIN, PAD, BAR, TOOLBAR, BAND, ROW_TOP } from "../im_ui_grid.js";
 // The Writer/Artist layout constants live in im_ui_grid.js (the single source). These names are kept
 // for the existing call sites; they carry no numbers of their own.
 export const SB_GAP = GAP, SB_MARGIN = MARGIN, SB_CELL_W = MODULE, SB_CELL_H = MODULE, SB_PROMPT_W = MODULE, SB_DRAFT_W = MODULE, SB_TOOLBAR_H = TOOLBAR, SB_HDR_H = BAR;

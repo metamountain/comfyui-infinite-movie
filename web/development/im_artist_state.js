@@ -2,8 +2,8 @@
 // write the Writer's `plan` JSON widget (one source of truth). No DOM building and no network calls
 // here; the UI (im_artist.js) and the API/upload/save layer (im_artist_io.js) build on top of these
 // helpers. The layout CSS lives in im_ui_grid.js (injected by im_artist.js).
-import { api } from "../../scripts/api.js";
-import { getLink, imWidget, settingsNodeOf } from "./im_common.js";
+import { api } from "../../../scripts/api.js";
+import { getLink, imWidget, settingsNodeOf } from "../im_common.js";
 import { sbSig } from "./im_sb_geom.js";
 import { revision } from "./im_storyboard_state.js";
 import { cleanTitle } from "./im_sb_variants.js";

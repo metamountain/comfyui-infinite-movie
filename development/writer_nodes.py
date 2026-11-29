@@ -20,8 +20,8 @@ import os
 from comfy_api.latest import io
 
 from . import clip_prompts, storyboard_plan, story_batch, story_writer
-from .nodes import SYNC
-from .settings_nodes import SETTINGS, chain_settings
+from ..nodes import SYNC
+from ..settings_nodes import SETTINGS, chain_settings
 
 # 213: the revision-aware response merge helpers (storyboard_plan), exposed for the plan UI
 # (the browser mirrors them one-to-one in web/im_storyboard_state.js; the route surface is
@@ -449,7 +449,7 @@ def _register_routes():
         from aiohttp import web
         from server import PromptServer
 
-        from .settings_nodes import _own_addresses
+        from ..settings_nodes import _own_addresses
 
         @PromptServer.instance.routes.post("/infinite_movie/writer/stage")
         async def _stage(request):

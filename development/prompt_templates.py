@@ -208,7 +208,7 @@ def _register_routes():
         from aiohttp import web
         from server import PromptServer
 
-        from .settings_nodes import _own_addresses
+        from ..settings_nodes import _own_addresses
 
         @PromptServer.instance.routes.get("/infinite_movie/templates")
         async def _get(request):

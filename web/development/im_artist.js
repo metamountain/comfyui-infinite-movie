@@ -8,14 +8,14 @@
 // (every size, padding, font and color) is in im_ui_grid.js (injected once); the plan/geometry helpers
 // live in im_artist_state.js and the API/upload/save layer in im_artist_io.js (its DOM callbacks are
 // injected via setArtistUi below).
-import { app } from "../../scripts/app.js";
-import { api } from "../../scripts/api.js";
-import { fcReviewToast, imBindCanvasPan, imWidget } from "./im_common.js";
+import { app } from "../../../scripts/app.js";
+import { api } from "../../../scripts/api.js";
+import { fcReviewToast, imBindCanvasPan, imWidget } from "../im_common.js";
 import { addAsset, setVariantPick, SCENE_DEFAULT } from "./im_storyboard_state.js";
-import "./im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-bd)
+import "../im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-bd)
 import { sbSize } from "./im_sb_geom.js";
-import { MODULE, GAP, MARGIN, ROW_TOP, boardPad, injectGridCss } from "./im_ui_grid.js";
-import { fcScheduleLayout } from "./infinite_movie_layout.js";
+import { MODULE, GAP, MARGIN, ROW_TOP, boardPad, injectGridCss } from "../im_ui_grid.js";
+import { fcScheduleLayout } from "../infinite_movie_layout.js";
 import {
   writerNodeOf, readPlan, writePlan, itemById, pickedIndex, variantUrl,
   sceneImagePrompt, gridCounts, nodeIndex, signature,

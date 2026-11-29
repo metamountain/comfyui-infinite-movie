@@ -4,8 +4,8 @@
 // (im_writer.js) and the stage layer (im_writer_stages.js).
 //
 // Pure data layer: no extension registration, no board rendering, and no import of im_writer.js.
-import { api } from "../../scripts/api.js";
-import { imWidget } from "./im_common.js";
+import { api } from "../../../scripts/api.js";
+import { imWidget } from "../im_common.js";
 import { cleanTitle } from "./im_sb_variants.js";
 import { revision, SCENE_DEFAULT } from "./im_storyboard_state.js";
 

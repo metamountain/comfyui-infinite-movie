@@ -5,8 +5,8 @@
 // It must NOT import im_artist.js (that would be a cycle). The DOM/UI callbacks it needs
 // (refresh, change, fieldStatus, layoutRows, render) are injected once by im_artist.js through
 // setArtistUi(); until then the hooks are no-ops so importing this module is side-effect free.
-import { api } from "../../scripts/api.js";
-import { fcReviewToast, fcQueueFixedSeeds, imWidget, llmCfgOf, llmNodeOf, writerPromptConfig } from "./im_common.js";
+import { api } from "../../../scripts/api.js";
+import { fcReviewToast, fcQueueFixedSeeds, imWidget, llmCfgOf, llmNodeOf, writerPromptConfig } from "../im_common.js";
 import { addAsset, mergeResponse, revision } from "./im_storyboard_state.js";
 import {
   autoAttachAssetToScenes, gridCounts, itemById, pickedIndex, readPlan, requestSize,

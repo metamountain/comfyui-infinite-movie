@@ -6,12 +6,16 @@ V3 ComfyNode API (comfy_entrypoint).
 """
 
 import importlib
+import os
 
 from comfy_api.latest import ComfyExtension
 
 from .nodes import NODE_LIST
 
 WEB_DIRECTORY = "./web"
+
+# The Storyboard (Writer · Artist · image engine) is in development: development/ is only loaded with IM_DEV=1.
+DEV = os.environ.get("IM_DEV", "").strip() == "1"
 
 
 def _import_node_list(mod: str, attr: str) -> list:
@@ -31,12 +35,11 @@ _AUTOPROMPT_NODE_LIST = _import_node_list("autoprompt", "AUTOPROMPT_NODE_LIST")
 _RETIME_NODE_LIST = _import_node_list("retime_nodes", "RETIME_NODE_LIST")
 _REVIEW_NODE_LIST = _import_node_list("review_nodes", "REVIEW_NODE_LIST")
 _ENGINE_NODE_LIST = _import_node_list("engine_nodes", "ENGINE_NODE_LIST")
-# 172: image engine (FLUX.2 Klein, 0-8 reference images).
-_IMAGE_ENGINE_NODE_LIST = _import_node_list("image_engine", "IMAGE_ENGINE_NODE_LIST")
-# 173: writer (story -> storyboard plan, LLM stages via routes).
-_WRITER_NODE_LIST = _import_node_list("writer_nodes", "WRITER_NODE_LIST")
-# 174b: artist (storyboard plan -> images with the image engine, expanded graph).
-_ARTIST_NODE_LIST = _import_node_list("artist_nodes", "ARTIST_NODE_LIST")
+# Development (IM_DEV=1 only): image engine (FLUX.2 Klein, 0-8 reference images), Writer (story -> storyboard
+# plan, LLM stages via routes), Artist (storyboard plan -> images with the image engine, expanded graph).
+_IMAGE_ENGINE_NODE_LIST = _import_node_list("development.image_engine", "IMAGE_ENGINE_NODE_LIST") if DEV else []
+_WRITER_NODE_LIST = _import_node_list("development.writer_nodes", "WRITER_NODE_LIST") if DEV else []
+_ARTIST_NODE_LIST = _import_node_list("development.artist_nodes", "ARTIST_NODE_LIST") if DEV else []
 # 57d: settings node (shared settings). settings_nodes only imports .vram
 # (leaf) + lazy .autoprompt, so no cycle with .nodes.
 _SETTINGS_NODE_LIST = _import_node_list("settings_nodes", "SETTINGS_NODE_LIST")
@@ -66,11 +69,13 @@ try:
 except Exception as e:  # noqa: BLE001
     print(f"[InfiniteMovie] failed to import version_check: {e}")
 
-# 215a: prompt templates (routes /infinite_movie/templates*, no nodes).
-try:
-    importlib.import_module(".prompt_templates", __name__)
-except Exception as e:  # noqa: BLE001
-    print(f"[InfiniteMovie] failed to import prompt_templates: {e}")
+# Development (IM_DEV=1 only): prompt templates of the Writer (routes /infinite_movie/templates*, no nodes).
+if DEV:
+    try:
+        importlib.import_module(".development.prompt_templates", __name__)
+    except Exception as e:  # noqa: BLE001
+        print(f"[InfiniteMovie] failed to import development.prompt_templates: {e}")
+    print("[InfiniteMovie] development nodes enabled (IM_DEV=1): Storyboard Writer, Artist, image engine")
 
 
 def _register_upscale_universal_copy():

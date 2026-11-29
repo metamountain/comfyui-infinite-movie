@@ -50,7 +50,7 @@ import re
 from comfy_api.latest import io
 from comfy_execution.graph_utils import is_link
 
-from .expansion import _replace_links_to
+from ..expansion import _replace_links_to
 
 
 # ---------------------------------------------------------------------------

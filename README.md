@@ -57,8 +57,9 @@ Settings are passed along one chain: Settings → Prompt Style → Auto Prompts 
 
 ## Storyboard (Writer · Artist)
 
-**Beta.** Turn a story into an LLM plan, render still images with FLUX.2 Klein, export them, then load the folder in the Director of `Infinite Movie.json`.
-Workflow: `example_workflows/Infinite Movie - Storyboard.json`.
+**In development, off by default.** Set the environment variable `IM_DEV=1` before ComfyUI starts to load these nodes.
+Turn a story into an LLM plan, render still images with FLUX.2 Klein, export them, then load the folder in the Director of `Infinite Movie.json`.
+Workflow: `development/example_workflows/Infinite Movie - Storyboard.json`.
 - **1 · Settings** — image size and output folder.
 - **2 · Writer** — turn the story into a scene plan and pick drafts.
 - **3 · Artist** — render and choose image variants.
@@ -160,8 +161,8 @@ the timing. Prompts can describe sound, e.g. `sound: howling wind`.
 | Node | What it does |
 |---|---|
 | **Settings** | Shared settings for the whole chain: `prompt_model`, `aspect` + `long_side` (both sides rounded to 32; 4:5 + 960 = 768×960), `output_folder` (**📂 Choose folder**, default `Infinite Movie` – inside it `cache_movies/<film_name>/` and `raw/`), `film_name`, switch `raw`, `audio`, **📦 Check models**. GPU check on Run: if another program holds too much GPU memory, nothing is queued and a message names it – the pack never closes other programs. |
-| **Infinite Storyboard · Writer** | Turns a story into a scene plan with image prompts and draft choices for the Artist. |
-| **Infinite Storyboard · Artist** | Renders scene images and variants, then exports the selected images for the Director. |
+| **Infinite Storyboard · Writer** | In development (`IM_DEV=1`). Turns a story into a scene plan with image prompts and draft choices for the Artist. |
+| **Infinite Storyboard · Artist** | In development (`IM_DEV=1`). Renders scene images and variants, then exports the selected images for the Director. |
 | **Story Mode (LLM)** | Optional. Plug `LLM` into Settings › `LLM` (AUTO LAYOUT does it): a bigger vision LLM then writes the prompts instead of `prompt_model` (greyed out while plugged in). It first reads **all** images and plans the film – an arc plus one beat per shot – then every Auto Prompt writes its shot from its two images and its beat. `story` = your red thread (goes into every system prompt). Both instructions are editable; **↺ Restore default prompts** brings the originals back. The plan shows in the node (**④ Film plan**). **Simple prompts:** unplug the `LLM` cable (or bypass the node) – `prompt_model` writes again. Setup: [Story Mode setup](#story-mode-setup). |
 | **Prompt Style** | What the prompt model is told, `max_words`, `camera` (appended; `none` = no camera sentence). |
 | **Auto Prompt** | One per transition. Looks at both images and writes the prompt from your keywords when you press **🔄 Regenerate prompt** (only this node; ~20 s with Qwen3-VL 4B). Never writes on Run: a filled prompt is used as is. |

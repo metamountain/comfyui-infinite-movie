@@ -46,9 +46,9 @@ from . import story_writer
 from .artist_graph import _dp_dict, _picked_variant, build_artist_graph
 from .artist_jobs import snapshot_jobs
 from .image_engine import image_template_auto
-from .media import win_save_dialog
-from .nodes import SYNC
-from .settings_nodes import SETTINGS, _own_addresses, get_setting, resolve_size
+from ..media import win_save_dialog
+from ..nodes import SYNC
+from ..settings_nodes import SETTINGS, _own_addresses, get_setting, resolve_size
 from .writer_nodes import _parse_plan
 
 ARTIST_DIR = "Infinite Movie/Storyboards"
@@ -509,7 +509,7 @@ def _register_routes():
         from aiohttp import web
         from server import PromptServer
 
-        from .settings_nodes import _own_addresses
+        from ..settings_nodes import _own_addresses
 
         @PromptServer.instance.routes.post("/infinite_movie/artist/export")
         async def _export(request):

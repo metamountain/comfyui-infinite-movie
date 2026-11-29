@@ -14,16 +14,16 @@
 // base revision captured before the POST and the project_key. The LLM stages run in the browser via
 // POST /infinite_movie/writer/stage and /pick (writer_nodes.py) with llm = the LLM of the settings
 // chain. CSS of the Director board (.imsb-*) comes from im_storyboard.js (import, not copy).
-import { app } from "../../scripts/app.js";
-import { api } from "../../scripts/api.js";
-import { fcReviewToast, imBindCanvasPan, imWidget, llmCfgOf, llmNodeOf, promptsNodeOf, settingsNodeOf, writerPromptConfig } from "./im_common.js";
-import { imToggleWidget } from "./im_settings.js";
-import "./im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-cnt, .imsb-pp)
+import { app } from "../../../scripts/app.js";
+import { api } from "../../../scripts/api.js";
+import { fcReviewToast, imBindCanvasPan, imWidget, llmCfgOf, llmNodeOf, promptsNodeOf, settingsNodeOf, writerPromptConfig } from "../im_common.js";
+import { imToggleWidget } from "../im_settings.js";
+import "../im_storyboard.js";   // loads its CSS block (.imsb-tb, .imsb-t, .imsb-p, .imsb-cnt, .imsb-pp)
 import { SHOTS, el, readPlan, writePlan, bumpLocal, sceneCountOf, imagePrompt } from "./im_writer_plan.js";
 import { sbGeom, sbSig, sbSize } from "./im_sb_geom.js";
-import { MODULE, GAP, MARGIN, PAD, BAND, ROW_TOP, INSTRUCTIONS_H, boardPad, injectGridCss } from "./im_ui_grid.js";
+import { MODULE, GAP, MARGIN, PAD, BAND, ROW_TOP, INSTRUCTIONS_H, boardPad, injectGridCss } from "../im_ui_grid.js";
 import { createStoryBatchPanel } from "./im_writer_batch.js";
-import { fcScheduleLayout, fcWorkflowLayout } from "./infinite_movie_layout.js";
+import { fcScheduleLayout, fcWorkflowLayout } from "../infinite_movie_layout.js";
 import {
   SCENE_MIN, SCENE_MAX, SCENE_DEFAULT,
   revision, clampSceneCount, clampVariantCount, setSceneCount, setVariantPick,

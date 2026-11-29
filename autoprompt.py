@@ -133,8 +133,8 @@ def parse_obs(text: str) -> dict:
         except json.JSONDecodeError:
             pass
     # a cut-off or dirty answer (missing final brace) is repaired before giving up
-    from . import story_writer   # lazy: story_writer imports this module lazily too
-    repaired = story_writer.repair_json_object(text)
+    from .json_repair import repair_json_object
+    repaired = repair_json_object(text)
     if repaired is None:
         return {}
     try:

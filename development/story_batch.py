@@ -71,7 +71,7 @@ def _normalize_raw_story(val) -> str:
 def _default_ask(cfg, text, images, system, max_tokens):
     """The default ask: llm_nodes.llm_gen (llm_nodes.py:172); images=None -> text only.
     Imported lazily so this module stays importable without the node stack."""
-    from . import llm_nodes
+    from .. import llm_nodes
     temperature = float(cfg.get("temperature", 0.7))
     seed = int(cfg.get("seed", 0))
     return llm_nodes.llm_gen(cfg, text, images, system, max_tokens, temperature, seed)

@@ -6,9 +6,9 @@
 // story takes that text DIRECTLY into the scene plan (no intermediary stories or character data
 // required, the backend supports refinement without details), the chosen text/source is recorded
 // in the batch (selected_source) and the other branches stay stored.
-import { api } from "../../scripts/api.js";
-import { fcReviewToast, imWidget } from "./im_common.js";
-import { injectGridCss } from "./im_ui_grid.js";
+import { api } from "../../../scripts/api.js";
+import { fcReviewToast, imWidget } from "../im_common.js";
+import { injectGridCss } from "../im_ui_grid.js";
 injectGridCss();
 
 const FIELDS = [
