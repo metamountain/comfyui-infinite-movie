@@ -45,6 +45,27 @@ Engine on top, below it one row from left to right; every group has a help note.
 
 Settings travel one chain: Settings → Prompt Style → Director, then over the `sync` link to Cut → Even Motion.
 
+## Loop and empty frames
+
+Every storyboard row is one image; a film runs from each image to the next. With **`loop`** on, one more film runs
+from the last image back to the first, so the movie closes on itself and plays endlessly.
+
+An **empty frame** is a row without an image: right-click a tile → **▢ Convert to empty frame** (**Load image…** puts
+an image back). Its tile is half a row tall.
+
+- The film **into** an empty frame has an open end: it starts at its image and moves freely, without a target image.
+- The film **out of** it starts at the **last frame of the film before** – no jump, the motion simply continues –
+  and arrives at the next image.
+- Example `image 1 → empty → image 1` with `loop`: film 1 leaves image 1 freely, film 2 picks up where film 1 ended
+  and comes back to image 1. A seamless loop that does not have to pass through a second still.
+- Without a film right before it (an empty first row without `loop`, or after a hard cut) the film out of an empty
+  frame has no start image: it only arrives at the next image. With `loop`, an empty first row behaves the same way.
+- No image on either side (two empty frames in a row) means text only – write that prompt yourself.
+
+**What renders again:** a new image re-renders the films that start or end at it, and a film after an empty frame
+follows the film before it (new seed or images there → it renders again too). Edited prompts or seconds keep the
+finished shot; to render a shot again, mark it ✗ in *Cut* and press **RERENDER** (new seed).
+
 ## Storyboard (Writer · Artist)
 
 **In development, off by default.** Set `IM_DEV=1` before ComfyUI starts to load these nodes. Turns a story into an
