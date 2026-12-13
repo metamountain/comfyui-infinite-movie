@@ -152,7 +152,8 @@ export function fcChooseLayout(node, entries) {
   const full = entries.length ? tops[0] + entries.length * ih + (entries.length - 1) * FC_CHOOSE_ROW_GAP : 0;
   const boardH = entries.length ? Math.max(full, ...tops.map((t, i) => t + heights[i])) : 0;
   // 2026-11-13: no play field in Cut any more – the analysis viewer is its own widget (im_viz) below this one.
-  const domH = (node._imHead || 0) + boardH + FC_CHOOSE_GAP + FC_CHOOSE_STATUS_H + FC_CHOOSE_GAP + FC_CHOOSE_BIG_H + 8;
+  // + 20: the frontend gives the DOM element this height minus its widget margin (10 px top and bottom)
+  const domH = (node._imHead || 0) + boardH + FC_CHOOSE_GAP + FC_CHOOSE_STATUS_H + FC_CHOOSE_GAP + FC_CHOOSE_BIG_H + 20;
   return { iw, ih, row, boardH, domH, tops, heights, cutY: g.cells.cutBox };   // the cut line below the cut row's box (where its film ends)
 }
 

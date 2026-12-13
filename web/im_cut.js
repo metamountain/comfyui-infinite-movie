@@ -55,7 +55,7 @@ export function fcChooseRender(node) {
     // 124d: one row per film at the height of the Director's prompt box of that film (staggered half a row):
     // tiles on the left, info box on the right – Director and Cut read across.
     const board = document.createElement("div");
-    board.style.cssText = `position:relative;height:${boardH}px;margin-top:${spacer}px;`;   // flexible head: flush with the Director (im_twin)
+    board.style.cssText = `position:relative;flex-shrink:0;height:${boardH}px;margin-top:${spacer}px;`;   // flexible head: flush with the Director (im_twin)
     el.appendChild(board);
     // Hard cut after a film - live from the board, else the last run: the film itself is open (its row is cut, with
     // a prompt), or the next row is an empty cut (no film there). The line sits below the cut row's box (cutBox).
@@ -287,7 +287,7 @@ export function fcChooseRender(node) {
   }
 
   const status = document.createElement("div");
-  status.style.cssText = `height:${FC_CHOOSE_STATUS_H}px;display:flex;align-items:center;padding:0 8px;background:#202020;` +
+  status.style.cssText = `height:${FC_CHOOSE_STATUS_H}px;flex-shrink:0;display:flex;align-items:center;padding:0 8px;background:#202020;` +
     "border-radius:3px;font:13px sans-serif;white-space:nowrap;overflow:hidden;";
   const steps = document.createElement("div");
   // dark pill: the step labels stay readable on the neon progress fill behind them
@@ -302,7 +302,7 @@ export function fcChooseRender(node) {
   node._fc_choose_status_text = statusText;
 
   const btn = document.createElement("button");
-  btn.style.cssText = `width:100%;height:${FC_CHOOSE_BIG_H}px;font:bold 18px sans-serif;color:#fff;border:1px solid;border-radius:4px;cursor:pointer;`;
+  btn.style.cssText = `width:100%;flex-shrink:0;height:${FC_CHOOSE_BIG_H}px;font:bold 18px sans-serif;color:#fff;border:1px solid;border-radius:4px;cursor:pointer;`;
   btn.addEventListener("click", () => {
     if (fcRun.running || btn._fc_mode === "busy") return;
     if (btn._fc_mode === "assemble") {
