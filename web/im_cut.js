@@ -66,12 +66,12 @@ export function fcChooseRender(node) {
     const emptyCut = (r) => !!sb[r]?.cut && !String(sb[r].prompt || "").trim();   // a cut row without its own film
     const cutRowOf = (e) => (isOpenFilm(e) ? ownRow(e) : sb.length > 1 && emptyCut(nextRow(e)) ? nextRow(e) : -1);
     const isCut = (e) => (sb.length > 1 ? cutRowOf(e) >= 0 : !!e.cut);
-    // user 2026-11-15 ("Filme sollen gleich hoch sein, gleiches AR"; "gleichmäßig verteilen zwischen oberstem und
-    // unterstem" - the half-height empty frames make box-by-box alignment too complicated): every film tile one size in
-    // the film's format, spread evenly from the top of the first prompt box to the bottom of the last one
+    // Every film tile has the size of a Director tile, in the film's format, spread evenly from the top of the first
+    // prompt box to the bottom of the last one; when that span is too short (half-height empty frames), the tiles
+    // keep their size and the board grows (fcChooseLayout)
     const nE = entries.length, top0 = nE ? tops[0] : 0, bot = nE ? Math.max(...tops.map((t, i) => t + heights[i])) : 0;
-    const th = nE > 1 ? Math.min(ih, (bot - top0 - (nE - 1) * FC_CHOOSE_ROW_GAP) / nE) : Math.min(ih, heights[0] ?? ih);
-    const step = nE > 1 ? (bot - top0 - th) / (nE - 1) : 0;
+    const th = ih;
+    const step = nE > 1 ? Math.max(ih + FC_CHOOSE_ROW_GAP, (bot - top0 - th) / (nE - 1)) : 0;
     const tw = Math.round(iw * th / ih), tx = (iw - tw) / 2;
     entries.forEach((e, i) => {
       const rh = th, top = top0 + i * step;

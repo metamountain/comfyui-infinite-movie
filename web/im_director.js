@@ -103,13 +103,16 @@ function addLayoutButton(node) {
 // storyboard (JSON), shot_seconds, regen and variants (moved to Cut) are hidden on the Director.
 function hideDataWidgets(node) {
   for (const k of ["storyboard", "shot_seconds", "regen", "variants"]) imToggleWidget(imWidget(node, k), false);
-  for (const k of ["story", "instruction"]) {
+  // fixed height: a growable text widget takes every extra pixel of the node and pushes the storyboard down - with the
+  // Cut twin's bottom alignment (im_twin) that fed back into an endless growth of both nodes
+  for (const k of ["story", "instruction", "storyboard_instruction"]) {
     const w = imWidget(node, k);
     if (w?.inputEl) {
       w.inputEl.rows = 2;
       w.inputEl.style.minHeight = "44px";
       w.inputEl.style.maxHeight = "56px";
     }
+    if (w) w.computeLayoutSize = () => ({ minHeight: 56, maxHeight: 56, minWidth: 0 });
   }
   node.setSize([node.size[0], node.computeSize()[1]]);
 }

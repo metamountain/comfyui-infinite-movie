@@ -12,7 +12,7 @@ import {
   MAX_IMAGES, boardGeometry, emptyRow, filmRows, hasFilm, isCut, isStale, moveRow, nextOf, pairOf, samePair,
 } from "./im_storyboard_model.js";
 import {
-  boardFormat, defaultSeconds, emptyImage, imageUrl, isEmptyImage, isInheritImage, isLoop, readRows, uploadImage, writeRows,
+  boardFormat, defaultSeconds, imageUrl, isEmptyImage, isLoop, readRows, uploadImage, writeRows,
 } from "./im_storyboard_io.js";
 import { PP_CSS } from "./im_prompt_progress.js";
 import { alignTwins } from "./im_twin.js";
@@ -37,8 +37,9 @@ const CSS = `
 .imsb-wp button:hover { background:#383838; }
 .imsb-t { position:absolute; left:0; border-radius:5px; background:#222; border:1px solid #4a4a4a; overflow:hidden; cursor:grab; user-select:none; }
 .imsb-t img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
-.imsb-t.ph { background:#1b1b1b; border-style:dashed; border-color:#444; }
-.imsb-t.empty { border:2px dashed #555; display:flex; align-items:center; justify-content:center; color:#888; cursor:pointer; }
+.imsb-t.ph { background:#1b1b1b; border-style:dashed; border-color:#444; display:flex; align-items:center; justify-content:center; }
+.imsb-t .ld { height:26px; padding:0 14px; border-radius:4px; border:1px solid #4a4a4a; background:#2b2b2b; color:#ddd; cursor:pointer; font:600 12px system-ui; }
+.imsb-t .ld:hover { background:#383838; }
 .imsb-t.drag { background:#1f3550; border:3px solid #4af; opacity:.85; }
 .imsb-t.land { animation:imsb-land 1.2s ease-out; }
 @keyframes imsb-land { from { box-shadow:0 0 14px 4px #4af; } to { box-shadow:none; } }
@@ -158,11 +159,11 @@ function move(node, from, gap) {
 
 // User 2026-11-14: hover on the line between two images shows a plus, click = new image there.
 // aboveCut: a cut after image k stays below the new frame (the frame ends the film before the cut); else it stays above.
-async function insertAt(node, k, empty = false, aboveCut = false, prefix = "empty") {
+async function insertAt(node, k, empty = false, aboveCut = false) {
   if (readRows(node).length >= MAX_IMAGES) { fcReviewToast(`Max ${MAX_IMAGES} images`, "#e68929"); return; }
   const f = empty ? null : (await pickFiles(false))[0];
-  const name = empty ? await emptyImage(node._imsb.fmt, prefix) : f && await uploadImage(f);
-  if (!name) return;
+  const name = empty ? "" : f && await uploadImage(f);   // an empty frame is a row without an image
+  if (!empty && !name) return;
   const rows = readRows(node);
   const moveCut = aboveCut && k > 0 && !!rows[k - 1]?.cut;
   if (moveCut) rows[k - 1].cut = false;
@@ -203,9 +204,17 @@ function tileMenu(node, e, i) {
     ["↑ Move up", i > 0 ? () => move(node, i, i - 1) : null],
     ["↓ Move down", i < n - 1 ? () => move(node, i, i + 2) : null],
     "-",
-    ["Change image…", () => pickImage(node, i)],
+    [isEmptyImage(readRows(node)[i]?.image) ? "Load image…" : "Change image…", () => pickImage(node, i)],
+    ["▢ Convert to empty frame", isEmptyImage(readRows(node)[i]?.image) ? null : () => toEmpty(node, i)],
     ["✕ Remove image and prompt", () => remove(node, i)],
   ]);
+}
+
+// Empty frame: an open end - the film into it runs free, the film out of it starts at that film's last frame.
+function toEmpty(node, i) {
+  const rows = readRows(node);
+  rows[i].image = "";
+  commit(node, rows);
 }
 
 function remove(node, i) {
@@ -310,31 +319,34 @@ function startDrag(node, e, i, tile) {
 }
 
 function tileEl(node, rows, i) {
-  const st = node._imsb, r = rows[i], { iw, ih, row } = st.size;
-  const t = el("div", "imsb-t" + (r.image ? "" : " empty") + (st.land === i ? " land" : ""));
+  const st = node._imsb, r = rows[i], { iw } = st.size, empty = isEmptyImage(r.image);
+  const t = el("div", "imsb-t" + (empty ? " ph" : "") + (st.land === i ? " land" : ""));
   t.style.cssText = `top:${st.size.cells.img[i]}px;width:${iw}px;height:${st.size.cells.hts[i]}px`;   // empty frame: half
-  if (r.image) {
+  if (empty) {
+    t.title = "Empty frame: the film before ends open here, the next film starts from its last frame";
+    const ld = el("button", "ld", "Load");
+    ld.title = "Load an image into this frame";
+    ld.onpointerdown = (e) => e.stopPropagation();
+    ld.onclick = (e) => { e.stopPropagation(); pickImage(node, i); };
+    const lb = el("div", "lb");
+    lb.append(el("i", null, st.fmt.label), "empty frame");
+    t.append(ld, lb);
+  } else {
     const img = el("img");
     img.src = imageUrl(r.image);
     img.draggable = false;
-    if (i === 0) img.onload = () => {
+    if (i === rows.findIndex((x) => String(x.image || "").trim())) img.onload = () => {   // the render's format source
       const size = `${img.naturalWidth}x${img.naturalHeight}`;
       if (size === st.size0) return;   // a new <img> per render - without this check "from images" renders forever
       st.size0 = size; st.img0 = img;
       if (st.fmt.label.startsWith("from image")) render(node);
     };
     const lb = el("div", "lb");
-    const file = r.image.split("/").pop();
-    // user 2026-11-15: placeholders (empty / inherit) grey instead of black
-    if (isEmptyImage(file) || isInheritImage(file)) { t.classList.add("ph"); img.style.visibility = "hidden"; }
-    lb.append(el("i", null, st.fmt.label), isEmptyImage(file) ? "empty" : isInheritImage(file) ? "inherit: last frame of the film before" : file);
+    lb.append(el("i", null, st.fmt.label), r.image.split("/").pop());
     t.append(img, lb);
-    t.onpointerdown = (e) => { if (e.button === 0) { e.stopPropagation(); startDrag(node, e, i, t); } };
     t.ondblclick = () => pickImage(node, i);
-  } else {
-    t.appendChild(el("span", null, "+ image – click"));
-    t.onclick = () => pickImage(node, i);
   }
+  t.onpointerdown = (e) => { if (e.button === 0) { e.stopPropagation(); startDrag(node, e, i, t); } };
   const x = el("div", "x", "✕");
   x.title = "Remove this image and its prompt";
   x.onpointerdown = (e) => e.stopPropagation();
@@ -372,7 +384,7 @@ function promptEl(node, rows, i, loop) {
   noFilm();
   // black = empty (user 2026-11-15): an empty frame gives the engine nothing on that side - ∅ in the header
   const e0 = isEmptyImage(r.image), e1 = !cutRow && n > 1 && isEmptyImage(rows[j]?.image);
-  const textOnly = e0 && (e1 || cutRow || n === 1);
+  const textOnly = e0 && (e1 || cutRow);
   hd.append(el("span", null, `${i + 1} → ${n === 1 ? "∅" : j + 1}`), bg, sec);   // user 2026-11-15: always the row numbers (7 → 8), empty or not
   // user 2026-11-15: no ✂ in the prompt box - cuts are set only between the images (hover ✂ in the image column)
   const busy = !!st.busy?.has(i);
@@ -519,7 +531,7 @@ export function render(node) {
     }
     st.board.appendChild(wp);
   }
-  // Hover between two tiles (user 2026-11-15): ▢ = insert an empty (black) frame; uncut only where an old cut is.
+  // Hover between two tiles (user 2026-11-15): ▢ = insert an empty frame (open end); uncut only where an old cut is.
   for (let k = 1; k <= rows.length; k++) {   // k = n: below the last image
     const add = rows.length < MAX_IMAGES, cut = rows.length > 1 && hasFilm(rows.length, k - 1, loop), on = cut && !!rows[k - 1].cut;
     if (!add && !cut) continue;
@@ -536,15 +548,10 @@ export function render(node) {
     if (add) {
       // user 2026-11-15: "add image as first entry, add below"
       btn("img", "+ image", "Insert an image here (below the image above)", () => insertAt(node, k, false, false));
-      btn("eu", "▢↑", on ? "Empty frame above the cut: the film before runs into it, then the cut" : "Insert an empty frame here (placeholder, no image)",
+      btn("eu", "▢↑", on ? "Empty frame above the cut: the film before runs into it, then the cut" : "Insert an empty frame here: open end, the next film starts from the last frame of the film before",
         () => insertAt(node, k, true, true));
-      btn("ed", "▢↓", on ? "Empty frame below the cut: the next part starts from it" : "Insert an empty frame here (placeholder, no image)",
+      btn("ed", "▢↓", on ? "Empty frame below the cut: the next part starts without a start image" : "Insert an empty frame here: open end, the next film starts from the last frame of the film before",
         () => insertAt(node, k, true, false));
-      // user 2026-11-15: a frame that becomes the LAST frame of the film before (seamless continuation)
-      // user 2026-11-15: inherit only right after an empty frame, otherwise grey
-      const afterEmpty = isEmptyImage(rows[k - 1]?.image);
-      btn("inh", "⤓ inherit", afterEmpty ? "Insert an inherit frame: the film before runs into it freely, the next film starts from its last frame"
-        : "Inherit only right after an empty frame", () => insertAt(node, k, true, false, "inherit"), !afterEmpty);
     }
     if (cut) {
       const next = nextOf(rows.length, k - 1, loop) + 1;

@@ -31,8 +31,9 @@ export const filmRows = (rows, loop) => {
   });
 };
 
-// An empty (black) frame of the Director UI (same rule as im_storyboard_io.isEmptyImage / storyboard.is_empty_image).
-const isEmptyName = (name) => /^(empty|inherit)_\d+x\d+\.png$/.test(String(name || "").split("/").pop());   // placeholders: half a row
+// An empty frame: a row without an image, or the legacy black placeholder empty_<W>x<H>.png (same rule as
+// storyboard.is_empty_image). The film into it ends open, the film out of it starts at that film's last frame.
+export const isEmptyImage = (name) => !String(name || "").trim() || /^empty_\d+x\d+\.png$/.test(String(name).split("/").pop());   // half a row
 
 // Cell layout (user 2026-11-15): every prompt is one film = one Cut row, every box runs from the middle of its image
 // to the middle of the next. An empty (black) frame is HALF a row tall ("fits exactly in between, less space"), so
@@ -42,7 +43,7 @@ export function cellTops(rows, loop, row, gapPx = 10) {
   const n = rows.length, img = [], h = [], box = [], bh = [], cut = [];
   let y = 0;
   for (let i = 0; i < n; i++) {
-    h.push(n > 1 && isEmptyName(rows[i].image) ? row / 2 : row);
+    h.push(n > 1 && isEmptyImage(rows[i].image) ? row / 2 : row);
     img.push(y);
     y += h[i];
   }
@@ -77,8 +78,9 @@ export function boardGeometry(fmt, rows, loop) {
 
 export function pairOf(rows, i, loop) {
   const j = nextOf(rows.length, i, loop);
-  if (isCut(rows, i, loop)) return rows[i].image ? [rows[i].image, ""] : null;   // open end: no end image
-  return j >= 0 && rows[i].image && rows[j].image ? [rows[i].image, rows[j].image] : null;
+  // an empty frame side is "" - the pair format of write_prompts (director_prompts.py)
+  if (isCut(rows, i, loop)) return [rows[i].image || "", ""];   // open end: no end image
+  return j >= 0 ? [rows[i].image || "", rows[j].image || ""] : null;
 }
 
 export const samePair = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1];

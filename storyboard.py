@@ -39,17 +39,11 @@ def parse(text) -> list[dict]:
 
 
 def is_empty_image(name) -> bool:
-    """True for the Director-UI's black placeholder (web/im_storyboard_io.js): a row whose image name is
-    ``empty_<W>x<H>.png`` (checked after the last ``/``) is EMPTY - the film runs without that frame
-    (expansion kinds 'arrive' / 'text'). The file itself exists (black); only the guidance is dropped."""
-    name = str(name or "")
-    return re.match(r"^empty_\d+x\d+\.png$", name.rsplit("/", 1)[-1]) is not None
-
-
-def is_inherit_image(name) -> bool:
-    """The Director-UI's inherit placeholder ``inherit_<W>x<H>.png`` (user 2026-11-15: "last frame of the previous
-    video"): the film into it ends open, the film from it starts at that film's last frame (expansion)."""
-    return re.match(r"^inherit_\d+x\d+\.png$", str(name or "").rsplit("/", 1)[-1]) is not None
+    """True for an empty frame: a row without an image, or the Director-UI's black placeholder
+    ``empty_<W>x<H>.png`` (web/im_storyboard_io.js, checked after the last ``/``). The film into it ends open,
+    the film out of it starts at the last frame of the film before (expansion._segment_plan)."""
+    name = str(name or "").strip()
+    return not name or re.match(r"^empty_\d+x\d+\.png$", name.rsplit("/", 1)[-1]) is not None
 
 
 def next_of(n: int, i: int, loop: bool) -> int:
@@ -78,12 +72,13 @@ def load_image(name: str) -> np.ndarray:
 
 
 def load_images(board) -> list[np.ndarray]:
-    """The image of every row. An empty row raises: the UI counts it as a film position, so skipping it would
-    shift every later prompt onto the wrong film."""
-    empty = [str(i + 1) for i, row in enumerate(board) if not row["image"]]
-    if empty:
-        raise ValueError(f"Director: storyboard image {', '.join(empty)} is empty - load an image or remove the row")
-    return [load_image(row["image"]) for row in board]
+    """The image of every row. An empty frame (no image, or the legacy black placeholder) gets a black image the
+    size of the first loaded image (its guidance is dropped later, is_empty_image), so every prompt stays on its film."""
+    loaded = [None if is_empty_image(row["image"]) else load_image(row["image"]) for row in board]
+    ref = next((im for im in loaded if im is not None), None)
+    if ref is None:
+        raise ValueError("Director: the storyboard has no image - load at least one image")
+    return [im if im is not None else np.zeros(ref.shape, dtype=np.uint8) for im in loaded]
 
 
 def is_open(board, k: int, loop: bool) -> bool:

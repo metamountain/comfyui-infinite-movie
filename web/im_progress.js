@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { imShotImageCount } from "./im_common.js";
+import { imFilmCount } from "./im_common.js";
 import { imvFixWidth } from "./im_viewer.js";
 // Render progress on the film chain render node (user 2026-10-26: "Film x Frame ... time estimate until end").
 // Reads the events of the expanded segment nodes (IDs "<render>_s<i>_...", display_node = render node):
@@ -17,9 +17,8 @@ function chainInfo(node) {
   // 2026-11-10: plan from the server (infinite_movie.render_plan: real shot count, frames on the engine grid)
   const plan = node._fcProg?.plan;
   if (plan) return { segs: plan.segments, frames: plan.frames };
-  const imgs = imShotImageCount(node);
   const get = (n) => node.widgets?.find((w) => w.name === n)?.value;
-  const segs = imgs === 1 ? (get("loop") ? 2 : 1) : get("loop") ? imgs : Math.max(imgs - 1, 0);
+  const segs = imFilmCount(node);   // same rule as the server (cuts, loop, empty frames)
   const frames = Math.round(Number(get("seconds") || 1) * 24) + 1;
   return { segs, frames };
 }
@@ -150,6 +149,17 @@ app.registerExtension({
       },
       draw(ctx, n, width, y) {
         const d = progLines(n);
+        // the timeline grows from 0 to its lines when a run starts: grow the node with it, else the image
+        // preview below it keeps its old place and the timeline covers it
+        const rows = d ? d.lines.length : 0;
+        if (rows !== (n._imTlRows || 0)) {
+          n._imTlRows = rows;
+          requestAnimationFrame(() => {
+            const need = n.computeSize?.()[1];
+            if (need > n.size[1]) n.setSize([n.size[0], need]);
+            n.setDirtyCanvas(true, true);
+          });
+        }
         if (!d) return;
         const { p, lines, frac } = d;
         const x = 8, w = width - 16, h = 18 + lines.length * 16, BAR = 12;

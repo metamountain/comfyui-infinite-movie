@@ -3,7 +3,7 @@ import { api } from "../../scripts/api.js";
 import { fcChooseRender } from "./im_cut.js";
 import { fcFilmRender } from "./im_film.js";
 import { imToggleWidget } from "./im_settings.js";
-import { DEFAULT_IMAGES, filmRows, isCut, nextOf } from "./im_storyboard_model.js";
+import { DEFAULT_IMAGES, filmRows, isCut, isEmptyImage, nextOf } from "./im_storyboard_model.js";
 
 // Slider tooltips (user 2026-11-13: "tooltips bei slidern nicht im slide bereich"): the canvas tooltip sits
 // 5 px above the cursor and covers the slider while dragging. Over a slider, lift it above the widget's top edge.
@@ -70,11 +70,6 @@ export function imParseStoryboard(director) {
   return v.length ? v : Array.from({ length: DEFAULT_IMAGES }, () => ({ image: "", prompt: "" }));
 }
 
-// Images the Director has: the filled storyboard rows.
-export function imShotImageCount(director) {
-  return imParseStoryboard(director).filter((x) => x.image).length;
-}
-
 // Films the Director renders, by film id (storyboard.film_rows: the same rule - a cut row starts none).
 export const imFilmRows = (director) => filmRows(imParseStoryboard(director), !!imWidget(director, "loop")?.value);
 export const imFilmCount = (director) => imFilmRows(director).length;
@@ -88,8 +83,8 @@ export function imEmptyPromptFilms(director) {
   });
 }
 
-// Storyboard rows without an image (1-based).
-export const imEmptyImageRows = (d) => imParseStoryboard(d).flatMap((r, i) => (r.image ? [] : [i + 1]));
+// True when no storyboard row has an image (empty frames - no image or the legacy black placeholder - do not count).
+export const imNoStoryboardImage = (d) => imParseStoryboard(d).every((r) => isEmptyImage(r.image));
 
 // 124b: a prompt-writing run (storyboard ↻ / Write all) = Director with a non-empty regen widget. Renders nothing.
 export const imPromptRun = (n) => n?.comfyClass === "InfiniteMovieRender"
@@ -273,16 +268,15 @@ export function wrapQueue() {
       }
     }
     // 72 (user 2026-11-03: „prompts automatically filled – prefer manual“): a full run generates no
-    // prompts. An empty image row -> NO queue (the storyboard is incomplete); films without a prompt -> ask,
+    // prompts. No image anywhere in the storyboard -> NO queue; films without a prompt -> ask,
     // NO queue on cancel. Prompt writing (partial run) goes through.
     const partial = !userRun;
     const director = (app.graph?._nodes || []).find((n) => n.comfyClass === "InfiniteMovieRender" && (n.mode ?? 0) === 0);
     if (!partial && director) {
       const regenW = director.widgets?.find((w) => w.name === "regen");
       if (regenW) regenW.value = "";   // a full Run always renders (a stale regen would only write prompts)
-      const emptyRows = imEmptyImageRows(director);
-      if (emptyRows.length) {
-        imErrorToast("Storyboard incomplete", `Image ${emptyRows.join(", ")} is empty - load an image or remove the row`);
+      if (imNoStoryboardImage(director)) {
+        imErrorToast("Storyboard incomplete", "The storyboard has no image - load at least one image");
         return false;
       }
       const empty = imEmptyPromptFilms(director);

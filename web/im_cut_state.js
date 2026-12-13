@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { fcClearFilms, fcChooseRedoTokens, fcReviewToast, imEmptyPromptFilms, imFilmInfoText, imFilmRows, imPromptRun, imShotImageCount } from "./im_common.js";
+import { fcClearFilms, fcChooseRedoTokens, fcReviewToast, imEmptyPromptFilms, imFilmInfoText, imFilmRows, imPromptRun } from "./im_common.js";
 import { fcFilmShowShot } from "./im_film.js";
 import { fcChooseRender } from "./im_cut.js";
 import { fmtTime, renderEstimate } from "./im_progress.js";
@@ -116,10 +116,9 @@ setInterval(() => {
 function fcChoosePlan(node) {
   const d = fcChooseDirectorOf(node);
   if (!d) return null;
-  const nImg = imShotImageCount(d);
   const nv = imVariantCount(d), variants = nv > 1;
   const films = imFilmRows(d);
-  return { n: films.length, films, variants, nv, director: d, nImg };   // all variant columns from the start (empty, black)
+  return { n: films.length, films, variants, nv, director: d };   // all variant columns from the start (empty, black)
 }
 
 // Real entries (after the run) or placeholders from the plan; stale entries
@@ -148,7 +147,10 @@ export function fcChooseLayout(node, entries) {
   // entry -> its film id (number - 1); the way back of a single image has no box of its own: below it
   const tops = entries.map((e, i) => g.tops[(e.number || i + 1) - 1] ?? i * row + row / 2);
   const heights = entries.map((e, i) => g.heights[(e.number || i + 1) - 1] ?? ih);   // shorter next to an empty frame
-  const boardH = entries.length ? Math.max(...tops.map((t, i) => t + heights[i])) : 0;
+  // film tiles are as large as the Director's tiles: when half-height empty frames make the board shorter than
+  // all films at full size, the Cut board grows below the Director's last box
+  const full = entries.length ? tops[0] + entries.length * ih + (entries.length - 1) * FC_CHOOSE_ROW_GAP : 0;
+  const boardH = entries.length ? Math.max(full, ...tops.map((t, i) => t + heights[i])) : 0;
   // 2026-11-13: no play field in Cut any more – the analysis viewer is its own widget (im_viz) below this one.
   const domH = (node._imHead || 0) + boardH + FC_CHOOSE_GAP + FC_CHOOSE_STATUS_H + FC_CHOOSE_GAP + FC_CHOOSE_BIG_H + 8;
   return { iw, ih, row, boardH, domH, tops, heights, cutY: g.cells.cutBox };   // the cut line below the cut row's box (where its film ends)

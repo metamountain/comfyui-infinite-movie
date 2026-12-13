@@ -65,21 +65,17 @@ def segment_path_b(output_dir, index):
     return segment_path_v(output_dir, index, "b")
 
 
-def _segment_plan(n_images: int, loop: bool, frames: list, length: int, open_films=(), empty=(), inherit=()) -> list:
-    """Ordered films as (start_idx, end_idx, seg_length, kind); kind 'scene', 'loop', 'open', 'arrive' or
-    'text'. Film k is frames[k] frames long (missing = length) - the loop film too (storyboard ⏱ on the last row).
+def _segment_plan(n_images: int, loop: bool, frames: list, length: int, open_films=(), empty=()) -> list:
+    """Ordered films as (start_idx, end_idx, seg_length, kind); kind 'scene', 'loop' or 'open'.
+    Film k is frames[k] frames long (missing = length) - the loop film too (storyboard ⏱ on the last row).
 
     One image without loop = an 'open' film: start image + prompt, no end image (end_idx None).
-    A cut row with a prompt (open_films, user 2026-11-15) is 'open' too: start image only, no end image;
+    A cut row with a prompt (open_films) is 'open' too: start image only, no end image;
     the hard cut after it is handled by the Cut node (storyboard.hard_cuts).
-    An empty (black placeholder) frame on a side (empty, user 2026-11-15: "schwarz heißt leer") drops that
-    guidance: end empty (or open_films) -> 'open' (end_idx None), start empty -> 'arrive' (start_idx stays
-    the row - None already means the previous film's last frame), both empty -> 'text' (end_idx None).
-    The loop film follows the same rule. The one-image cases stay as they are.
-    An inherit frame (inherit, user 2026-11-15: "last frame of the previous video"): the film into it has an open
-    end, the film from it starts at that film's LAST FRAME (start_idx None, like pass 2 of a one-image loop).
-    Empty frame followed by an inherit frame (user 2026-11-15: "the film with an open end hands its end image over
-    as start image"): the film empty -> inherit starts at the last frame of the open film before, end free.
+    An empty frame (empty: rows without an image or with the black placeholder) is an open end with a handover:
+    the film into it is 'open' (end_idx None), the film out of it starts at the LAST FRAME of the film before
+    (start_idx None, like pass 2 of a one-image loop). Image 1 -> empty -> image 1 (loop) thus closes seamlessly.
+    Without a rendered film right before it, build_expansion_graph drops the start ('arrive' / 'text').
     """
     if n_images == 1:
         ends = [(0, None, "open")] + ([(None, 0, "loop")] if loop else [])
@@ -87,13 +83,10 @@ def _segment_plan(n_images: int, loop: bool, frames: list, length: int, open_fil
         ends = [(i, i + 1, "scene") for i in range(n_images - 1)] + ([(n_images - 1, 0, "loop")] if loop else [])
         opens = set(open_films or ())
         empties = set(empty or ())
-        inh = set(inherit or ())
-        ends = [(a, None, "text" if a in empties else "open") if i in opens or b in empties or b in inh
-                else (a, b, "arrive" if a in empties else kind)
+        ends = [(None if a in empties else a,
+                 None if i in opens or b in empties else b,
+                 "open" if i in opens or b in empties else kind)
                 for i, (a, b, kind) in enumerate(ends)]
-        ends = [(None if a in inh else a, b, kind) for a, b, kind in ends]
-        ends = [(None, None, "open") if kind == "text" and a in empties and (a + 1) % n_images in inh else (a, b, kind)
-                for a, b, kind in ends]
     return [(a, b, frames[k] if k < len(frames) else length, kind) for k, (a, b, kind) in enumerate(ends)]
 
 
@@ -213,15 +206,16 @@ def _drop_start_image(graph: dict, source_id: str) -> None:
 
 
 def _reusable_segment(path: str, key: str) -> bool:
-    """Reuse an existing shot unless its seed or its render size changed (user 2026-11-10: only 'reseed' decides
-    what is rendered again - edited prompts, images or lengths do not; a shot of another size, or one that now ends
-    open / at an image (storyboard cut), cannot join the film).
-    The key file still stores the full key; only its 'seed=…', 'size=…' and 'end=…' parts are compared. A missing file or
-    key file -> render."""
-    def head(k):
-        return [p for p in k.strip().split(";") if p.startswith(("seed=", "size=", "end="))]
+    """Reuse an existing shot unless its seed, its render size, its end or its images changed (edited prompts or
+    lengths do not re-render - 'reseed' does; a shot of another size, one that now ends open / at an image, or one
+    between other images cannot join the film).
+    The key file still stores the full key; only its 'seed=…', 'size=…', 'end=…' and 'img=…' parts are compared. A key
+    file written before 'img=' existed has none: its images are not compared. A missing file or key file -> render."""
+    def head(k, img=True):
+        return [p for p in k.strip().split(";") if p.startswith(("seed=", "size=", "end=") + (("img=",) if img else ()))]
     try:
-        return os.path.getsize(path) > 0 and head(open(path + ".key", encoding="utf-8").read()) == head(key)
+        old = open(path + ".key", encoding="utf-8").read()
+        return os.path.getsize(path) > 0 and head(old) == head(key, img=any(p.startswith("img=") for p in old.split(";")))
     except OSError:
         return False
 
@@ -261,7 +255,7 @@ def build_segment(template: dict, cfg: dict, prefix: str,
     LoadImage outputs replaced by literal tensors and the SaveImage node
     replaced by a InfiniteMovieSegmentSave node.
 
-    kind (from _segment_plan): 'arrive' drops the start image (end image + prompt only),
+    kind (from _segment_plan, or the no-predecessor fallback in build_expansion_graph): 'arrive' drops the start image (end image + prompt only),
     'text' drops both (prompt only); 'open' drops the end image as before (end_tensor None).
 
     Returns (segment_graph, save_node_id).
@@ -360,7 +354,7 @@ def build_expansion_graph(unique_id: str, preset: str,
                           template: dict | None = None,
                           cfg: dict | None = None,
                            variants: int = 1, films=None, prompts_v=None, open_films=None,
-                           empty=None, inherit=None) -> tuple[dict, bool]:
+                           empty=None) -> tuple[dict, bool]:
     """Build the full expansion graph for InfiniteMovieRender.
 
     Args:
@@ -383,8 +377,8 @@ def build_expansion_graph(unique_id: str, preset: str,
             each bump adds 1000 to that segment's seed, the others keep theirs.
         open_films: film ids of cut rows with a prompt (storyboard.open_films): they render an open film
             (start image only, end_idx None), a hard cut follows (storyboard.hard_cuts).
-        empty: row indices whose image is the black placeholder (storyboard.is_empty_image): the frame on
-            that side is dropped from the engine (kinds 'arrive' / 'text', user 2026-11-15).
+        empty: row indices of empty frames (storyboard.is_empty_image): the film into one ends open, the film
+            out of one starts at the last frame of the film before (_segment_plan).
 
     Ordering note: a InfiniteMovieSegmentPaths collector is ALWAYS built and links one
     Autogrow input per segment to the corresponding InfiniteMovieSegmentSave output, so
@@ -407,7 +401,7 @@ def build_expansion_graph(unique_id: str, preset: str,
     n_images = len(images)
     # --- Per-segment graphs ---
     # films: film ids that are rendered (storyboard cut rows start none); the id keeps seed, file and prompt.
-    plan = [(k, *p) for k, p in enumerate(_segment_plan(n_images, loop, frames, length, open_films, empty, inherit))
+    plan = [(k, *p) for k, p in enumerate(_segment_plan(n_images, loop, frames, length, open_films, empty))
             if films is None or k in set(films)]
     n_segments = len(plan)
     if n_segments < 1:
@@ -419,14 +413,16 @@ def build_expansion_graph(unique_id: str, preset: str,
     renders = False                # True when at least one film is rendered (not reused from disk)
 
     prev_key, prev_save, prev_path = None, None, None   # previous segment (variant A)
-    prev_i = None
+    prev_i, prev_img = None, ""
     for pos, (i, start_idx, end_idx, seg_length, kind) in enumerate(plan):
         end_tensor = images[end_idx] if end_idx is not None else None
         if start_idx is None and (prev_path is None or (n_images > 1 and prev_i != i - 1)):
-            raise ValueError(f"Director: the inherit frame of film {i + 1} needs the film right before it "
-                             "(not the first row, no cut in between)")
-        if start_idx is None:
-            # 1-image loop, pass 2: start = last frame of the previous segment. Rendered in this run ->
+            # empty frame without a rendered film right before it (first row, hard cut): no start image
+            kind = "arrive" if end_idx is not None else "text"
+        if kind in ("arrive", "text"):
+            start_value = None
+        elif start_idx is None:
+            # after an empty frame / 1-image loop pass 2: start = last frame of the previous segment. Rendered in this run ->
             # link to its decoded frames (the segment waits for it); reused -> read it from the mp4.
             if graph.get(prev_save, {}).get("class_type") == "InfiniteMovieSegmentSave":
                 last_id = f"{unique_id}_s{i}_prev_last"
@@ -450,10 +446,17 @@ def build_expansion_graph(unique_id: str, preset: str,
         # the render too - hash them so a swapped model or changed fps never reuses a stale segment.
         h.update(json.dumps(template, sort_keys=True, default=str).encode("utf-8"))
         h.update(str(cfg.get("fps", "")).encode("utf-8"))
-        if start_idx is None:
-            h.update(f"after:{prev_key}".encode("utf-8"))   # pass 2 follows pass 1's exact result
+        if start_idx is None and kind not in ("arrive", "text"):
+            h.update(f"after:{prev_key}".encode("utf-8"))   # the handover follows the film before's exact result
+        # the images on both sides, compared on reuse ('img='): a new image re-renders the film; a handover start is
+        # the film before's last frame, so it follows that film's seed, end and images (prev_img chains them)
+        hi = hashlib.md5(f"after:{prev_img}".encode("utf-8") if start_idx is None and kind not in ("arrive", "text")
+                         else b"")
         for t in ((images[start_idx] if start_idx is not None else None), end_tensor):
-            h.update(t.cpu().numpy().tobytes() if t is not None else b"open")
+            b = t.cpu().numpy().tobytes() if t is not None else b"open"
+            h.update(b)
+            hi.update(b)
+        img_part = hi.hexdigest()[:12]
         # Settings > audio on: its own key (do not reuse silently rendered segments as "with audio");
         # off: key as before - existing segments stay valid, the film becomes silent when chained.
         if cfg.get("audio"):
@@ -462,7 +465,7 @@ def build_expansion_graph(unique_id: str, preset: str,
 
         # --- Variant A (seed as before, seg_XXX.mp4) ---
         prefix_a = f"{unique_id}_s{i}_"
-        key_a = f"seed={seg_seed};size={width}x{height};end={kind};len={seg_length};{base_hash}"
+        key_a = f"seed={seg_seed};size={width}x{height};end={kind};img={img_part};len={seg_length};{base_hash}"
         if _reusable_segment(segment_path(output_dir, i), key_a):
             save_id_a = _reuse_node(graph, f"{prefix_a}reuse", segment_path(output_dir, i))
         else:
@@ -484,7 +487,7 @@ def build_expansion_graph(unique_id: str, preset: str,
             graph[save_id_a]["inputs"]["key"] = key_a
         save_ids.append(save_id_a)
         prev_key, prev_save, prev_path = key_a, save_id_a, segment_path(output_dir, i)
-        prev_i = i
+        prev_i, prev_img = i, f"{seg_seed}:{kind}:{img_part}"
 
         # --- Variants B/C/D (151: seed A + per-letter offset, seg_XXX_<letter>.mp4) – only when variants >= 2 ---
         for letter in LETTERS[1:variants]:
@@ -496,7 +499,7 @@ def build_expansion_graph(unique_id: str, preset: str,
             seed_v = seed + i + VARIANT_SEED_OFFSET[letter] + 1000 * (_b.get(i + 1, 0) + _b.get(f"{i + 1}{letter}", 0))
             hash_v = base_hash if prompt_v == seg_prompt else \
                 hashlib.md5(f"{base_hash}|{letter}:{prompt_v}".encode("utf-8")).hexdigest()
-            key_v = f"seed={seed_v};size={width}x{height};end={kind};len={seg_length};{hash_v}"
+            key_v = f"seed={seed_v};size={width}x{height};end={kind};img={img_part};len={seg_length};{hash_v}"
             path_v = segment_path_v(output_dir, i, letter)
             if _reusable_segment(path_v, key_v):
                 save_id_v = _reuse_node(graph, f"{prefix_v}reuse", path_v)

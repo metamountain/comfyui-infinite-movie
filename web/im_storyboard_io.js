@@ -4,7 +4,7 @@
 import { api } from "../../scripts/api.js";
 import { fcParseShotSeconds, fcReviewToast, imParseStoryboard, imWidget, settingsNodeOf } from "./im_common.js";
 import { imResolveSize } from "./im_settings.js";
-import { DEFAULT_IMAGES, MAX_IMAGES, emptyRow, toRow } from "./im_storyboard_model.js";
+import { DEFAULT_IMAGES, MAX_IMAGES, emptyRow, isEmptyImage, toRow } from "./im_storyboard_model.js";
 
 function setWidget(node, name, text) {
   const w = imWidget(node, name);
@@ -57,21 +57,7 @@ export async function uploadImage(file, overwrite = false) {
   return j.subfolder ? `${j.subfolder}/${j.name}` : j.name;
 }
 
-// "empty" (user 2026-11-15): a full black frame in exactly the film format of the images (fmt = Settings' pixel size,
-// e.g. 640x352), inserted on hover between two images and shown like every other preview - one file per size.
-export const isEmptyImage = (name) => /^empty_\d+x\d+\.png$/.test(String(name).split("/").pop());
-// "inherit" (user 2026-11-15): placeholder for the last frame of the film before (the render fills it in)
-export const isInheritImage = (name) => /^inherit_\d+x\d+\.png$/.test(String(name).split("/").pop());
-export async function emptyImage(fmt, prefix = "empty") {
-  const k = Math.max(fmt.w, fmt.h) < 64 ? 1024 / Math.max(fmt.w, fmt.h) : 1;   // only a bare ratio known (no image yet)
-  const w = Math.round(fmt.w * k), h = Math.round(fmt.h * k);
-  const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
-  const g = c.getContext("2d");
-  g.fillStyle = "#000";
-  g.fillRect(0, 0, w, h);
-  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
-  return uploadImage(new File([blob], `${prefix}_${w}x${h}.png`, { type: "image/png" }), true);
-}
+export { isEmptyImage };
 
 // Film format from the Settings node in the Director's settings chain (user: "format comes from settings") -
 // the same node the render reads. Not connected -> the render defaults (4:5).

@@ -91,7 +91,7 @@ def write_prompts(board, indices, loop, settings, node_id=None) -> list[dict]:
     the generation fails - the others still run. Rows that start no film (the last one without loop) are left out.
     A cut row (n > 1) writes an open film: image_to None (no end image), pair [image, ""] (user 2026-11-15:
     "kein Bild ohne Prompt" - an empty prompt leaves the row without a film).
-    An empty (black placeholder) image on a side (user 2026-11-15: "schwarz heißt leer") drops it: start empty
+    An empty frame on a side (a row without an image, or the legacy black placeholder) drops it: start empty
     -> image_from None, end empty -> image_to None, both empty -> an error without LLM (text to video).
     Variants B-D (user 2026-11-15: "separate"): an independent prompt from the same two images, its own seed, no
     manual keywords from A. Only the images of these films are loaded."""
@@ -105,8 +105,6 @@ def write_prompts(board, indices, loop, settings, node_id=None) -> list[dict]:
 
     def image(k):
         if k not in images:
-            if not board[k]["image"]:
-                raise ValueError(f"image {k + 1} is empty")
             images[k] = sb.load_image(board[k]["image"])
         return images[k]
 
@@ -116,7 +114,7 @@ def write_prompts(board, indices, loop, settings, node_id=None) -> list[dict]:
     # a written prompt makes them open films)
     jobs = [(i, v) for i, v in items if 0 <= i < n and sb.next_of(n, i, loop) >= 0]
     films = [i for i, _v in jobs]
-    filled = [k for k, row in enumerate(board) if row["image"]]
+    filled = [k for k, row in enumerate(board) if not sb.is_empty_image(row["image"])]
     model = str(cfg["model_name"] or "")
     planning = isinstance(llm, dict) and bool(llm.get("story_mode")) and len(filled) >= 2
     est_plan, est_prompt = _estimates(model, len(filled))
@@ -152,9 +150,9 @@ def write_prompts(board, indices, loop, settings, node_id=None) -> list[dict]:
                 from .llm_nodes import shot_context
                 context = shot_context(plan, filled.index(i))
             is_cut = n > 1 and row.get("cut")   # open film: start image only, no end image
-            # placeholders (empty, or inherit = the last frame of the film before - unknown before the render)
-            start_empty = sb.is_empty_image(row["image"]) or sb.is_inherit_image(row["image"])
-            end_empty = sb.is_empty_image(board[j]["image"]) or sb.is_inherit_image(board[j]["image"])
+            # empty frames: the start is the last frame of the film before - unknown before the render
+            start_empty = sb.is_empty_image(row["image"])
+            end_empty = sb.is_empty_image(board[j]["image"])
             if start_empty and (is_cut or end_empty):   # no image on either side: no LLM, prompt written by hand
                 raise ValueError("no image on either side - write this prompt yourself (text to video)")
             if v != "a":   # an independent take: same two images, its own way between them
